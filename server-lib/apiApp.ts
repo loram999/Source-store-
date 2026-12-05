@@ -19,7 +19,13 @@ interface FirebaseAppletConfig {
   firestoreDatabaseId?: string;
 }
 
-function loadFirebaseConfig(): FirebaseAppletConfig {
+const VERCEL_FIREBASE_CONFIG: FirebaseAppletConfig = {
+  projectId: 'rich-stratum-484913-a5',
+  apiKey: 'AIzaSyCJIPHXJfwhPs2daKSD1BXUj-NbvmytVIc',
+  firestoreDatabaseId: '(default)',
+};
+
+function loadDefaultFirebaseConfig(): FirebaseAppletConfig {
   const candidates = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
     path.resolve(__dirname, '../firebase-applet-config.json'),
@@ -33,17 +39,47 @@ function loadFirebaseConfig(): FirebaseAppletConfig {
     }
   }
 
-  const projectId = process.env.FIREBASE_PROJECT_ID?.trim() || '';
-  const apiKey = process.env.FIREBASE_API_KEY?.trim() || '';
-  const firestoreDatabaseId = process.env.FIREBASE_DATABASE_ID?.trim() || '(default)';
+  return VERCEL_FIREBASE_CONFIG;
+}
+
+const defaultFirebaseConfig = loadDefaultFirebaseConfig();
+
+function isVercelRequest(req?: express.Request): boolean {
+  if (process.env.VERCEL === '1') return true;
+  if (!req) return false;
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase()
+    .split(':')[0];
+  return host === 'sscommon.vercel.app' || host.endsWith('.vercel.app');
+}
+
+function resolveFirebaseConfig(req?: express.Request): FirebaseAppletConfig {
+  const projectId = (
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    ''
+  ).trim();
+  const apiKey = (
+    process.env.FIREBASE_API_KEY ||
+    process.env.VITE_FIREBASE_API_KEY ||
+    ''
+  ).trim();
+  const firestoreDatabaseId =
+    (process.env.FIREBASE_DATABASE_ID || process.env.VITE_FIREBASE_DATABASE_ID || '').trim() ||
+    '(default)';
+
   if (projectId && apiKey) {
     return { projectId, apiKey, firestoreDatabaseId };
   }
 
-  throw new Error('Firebase configuration (firebase-applet-config.json) not found.');
-}
+  if (isVercelRequest(req)) {
+    return VERCEL_FIREBASE_CONFIG;
+  }
 
-const firebaseConfig = loadFirebaseConfig();
+  return defaultFirebaseConfig;
+}
 
 interface VerifiedCaller {
   uid: string;
@@ -164,7 +200,10 @@ function extractBearerToken(authHeader: string | undefined): string {
   return match ? match[1].trim() : '';
 }
 
-async function verifyFirebaseCaller(authHeader: string | undefined): Promise<VerifiedCaller> {
+async function verifyFirebaseCaller(
+  authHeader: string | undefined,
+  req?: express.Request
+): Promise<VerifiedCaller> {
   const idToken = extractBearerToken(authHeader);
   if (!idToken) {
     throw Object.assign(new Error('Authentication required. Please sign in with Google.'), {
@@ -172,8 +211,9 @@ async function verifyFirebaseCaller(authHeader: string | undefined): Promise<Ver
     });
   }
 
+  const fbConfig = resolveFirebaseConfig(req);
   const lookupRes = await fetch(
-    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(fbConfig.apiKey)}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -224,10 +264,12 @@ interface FirestoreRestDoc {
 
 async function fetchFirestoreDocAsCaller(
   docPath: string,
-  idToken: string
+  idToken: string,
+  req?: express.Request
 ): Promise<FirestoreRestDoc | null> {
-  const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
-  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents/${docPath}`;
+  const fbConfig = resolveFirebaseConfig(req);
+  const dbId = fbConfig.firestoreDatabaseId || '(default)';
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(fbConfig.projectId)}/databases/${encodeURIComponent(dbId)}/documents/${docPath}`;
   const res = await fetch(url, {
     headers: {
       Authorization: `Bearer ${idToken}`,
@@ -259,11 +301,11 @@ function getBooleanField(doc: FirestoreRestDoc | null, key: string): boolean {
   return Boolean(doc?.fields?.[key]?.booleanValue);
 }
 
-async function isAdminCaller(caller: VerifiedCaller): Promise<boolean> {
+async function isAdminCaller(caller: VerifiedCaller, req?: express.Request): Promise<boolean> {
   if (caller.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
     return true;
   }
-  const adminDoc = await fetchFirestoreDocAsCaller(`admins/${caller.uid}`, caller.idToken);
+  const adminDoc = await fetchFirestoreDocAsCaller(`admins/${caller.uid}`, caller.idToken, req);
   return Boolean(adminDoc);
 }
 
@@ -346,7 +388,7 @@ export function createApiApp(): express.Express {
       const clientIp = getClientIp(req);
       checkRateLimit(`ip:deposit:${clientIp}`, 20);
 
-      const caller = await verifyFirebaseCaller(req.headers.authorization);
+      const caller = await verifyFirebaseCaller(req.headers.authorization, req);
       checkRateLimit(`uid:deposit:${caller.uid}`, 10);
 
       const apiKey = getPayGateApiKey();
@@ -400,7 +442,7 @@ export function createApiApp(): express.Express {
       const clientIp = getClientIp(req);
       checkRateLimit(`ip:verify:${clientIp}`, 24);
 
-      const caller = await verifyFirebaseCaller(req.headers.authorization);
+      const caller = await verifyFirebaseCaller(req.headers.authorization, req);
       checkRateLimit(`uid:verify:${caller.uid}`, 12);
 
       const authToken = typeof req.body?.auth_token === 'string' ? req.body.auth_token.trim() : '';
@@ -488,7 +530,7 @@ export function createApiApp(): express.Express {
       const clientIp = getClientIp(req);
       checkRateLimit(`ip:withdraw:${clientIp}`, 12);
 
-      const caller = await verifyFirebaseCaller(req.headers.authorization);
+      const caller = await verifyFirebaseCaller(req.headers.authorization, req);
       checkRateLimit(`uid:withdraw:${caller.uid}`, 6);
 
       const apiKey = getPayGateApiKey();
@@ -520,7 +562,8 @@ export function createApiApp(): express.Express {
       // Authorize against the persisted Firestore withdrawal record (written atomically with balance debit)
       const withdrawalDoc = await fetchFirestoreDocAsCaller(
         `coinWithdrawals/${withdrawalId}`,
-        caller.idToken
+        caller.idToken,
+        req
       );
       if (!withdrawalDoc) {
         res.status(404).json({ message: 'Withdrawal request record not found.' });
@@ -533,14 +576,18 @@ export function createApiApp(): express.Express {
       const docAmount = getNumberField(withdrawalDoc, 'amountSSC');
       const docAccountNumber = getStringField(withdrawalDoc, 'accountNumber').trim();
 
-      const callerIsAdmin = await isAdminCaller(caller);
+      const callerIsAdmin = await isAdminCaller(caller, req);
       if (ownerUid !== caller.uid && !callerIsAdmin) {
         res.status(403).json({ message: 'Unauthorized to disburse this withdrawal request.' });
         return;
       }
 
       if (ownerUid === caller.uid && !callerIsAdmin) {
-        const userDoc = await fetchFirestoreDocAsCaller(`users/${caller.uid}`, caller.idToken);
+        const userDoc = await fetchFirestoreDocAsCaller(
+          `users/${caller.uid}`,
+          caller.idToken,
+          req
+        );
         const isSeller = getBooleanField(userDoc, 'isSeller');
         const sellerStatus = getStringField(userDoc, 'sellerStatus');
         if (!isSeller || sellerStatus !== 'active') {

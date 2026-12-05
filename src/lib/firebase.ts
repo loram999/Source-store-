@@ -1,11 +1,57 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import defaultFirebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+const VERCEL_FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyCJIPHXJfwhPs2daKSD1BXUj-NbvmytVIc',
+  authDomain: 'rich-stratum-484913-a5.firebaseapp.com',
+  projectId: 'rich-stratum-484913-a5',
+  storageBucket: 'rich-stratum-484913-a5.firebasestorage.app',
+  messagingSenderId: '711417720491',
+  appId: '1:711417720491:web:79df82e7e30856e2e611ee',
+  firestoreDatabaseId: '(default)',
+};
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const envProjectId = (import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined)?.trim();
+const envApiKey = (import.meta.env.VITE_FIREBASE_API_KEY as string | undefined)?.trim();
+const envAppId = (import.meta.env.VITE_FIREBASE_APP_ID as string | undefined)?.trim();
+const hasEnvFirebase = Boolean(envProjectId && envApiKey && envAppId);
+
+const isVercelHost =
+  typeof window !== 'undefined' &&
+  (window.location.hostname.toLowerCase() === 'sscommon.vercel.app' ||
+    window.location.hostname.toLowerCase().endsWith('.vercel.app'));
+
+export const isCustomFirebaseProject = hasEnvFirebase || isVercelHost;
+
+const activeFirebaseConfig = hasEnvFirebase
+  ? {
+      projectId: envProjectId!,
+      apiKey: envApiKey!,
+      appId: envAppId!,
+      authDomain:
+        (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined)?.trim() ||
+        `${envProjectId}.firebaseapp.com`,
+      storageBucket:
+        (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined)?.trim() ||
+        `${envProjectId}.firebasestorage.app`,
+      messagingSenderId:
+        (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined)?.trim() || '',
+      firestoreDatabaseId:
+        (import.meta.env.VITE_FIREBASE_DATABASE_ID as string | undefined)?.trim() || '(default)',
+    }
+  : isVercelHost
+    ? VERCEL_FIREBASE_CONFIG
+    : defaultFirebaseConfig;
+
+const app = initializeApp(activeFirebaseConfig);
+
+export const db =
+  activeFirebaseConfig.firestoreDatabaseId &&
+  activeFirebaseConfig.firestoreDatabaseId !== '(default)'
+    ? getFirestore(app, activeFirebaseConfig.firestoreDatabaseId)
+    : getFirestore(app);
 export const auth = getAuth(app);
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'kp7931374@gmail.com';

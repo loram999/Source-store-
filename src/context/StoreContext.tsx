@@ -3,6 +3,7 @@ import {
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithCredential,
+  signInWithPopup,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -27,6 +28,7 @@ import {
   auth,
   db,
   handleFirestoreError,
+  isCustomFirebaseProject,
 } from '../lib/firebase';
 import {
   clearGoogleMemorySession,
@@ -483,9 +485,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   // Preload Official Google Identity Services script & listen to session state
   useEffect(() => {
-    void preloadGoogleIdentityServices().catch(() => {
-      // Loaded lazily on click if initial preload is delayed
-    });
+    if (!isCustomFirebaseProject) {
+      void preloadGoogleIdentityServices().catch(() => {
+        // Loaded lazily on click if initial preload is delayed
+      });
+    }
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
@@ -931,6 +935,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const signInWithGoogle = useCallback(async () => {
     try {
+      if (isCustomFirebaseProject) {
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        const result = await signInWithPopup(auth, provider);
+        const signedInEmail = result.user.email || 'Google account';
+        showNotice(`Signed in with Google (${signedInEmail}).`);
+        return;
+      }
+
       const { accessToken, profile } = await signInWithOfficialGoogle();
       const credential = GoogleAuthProvider.credential(null, accessToken);
       await signInWithCredential(auth, credential);
@@ -938,11 +951,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch (error) {
       const msg = error instanceof Error ? error.message : '';
       if (
+        !isCustomFirebaseProject &&
         isUsingCustomGoogleClientId() &&
         (msg.includes('auth/invalid-credential') || msg.toLowerCase().includes('audience'))
       ) {
         showNotice(
-          'Google Sign-In succeeded, but Firebase Auth rejected the OAuth Client ID audience. Safelist this Client ID in Firebase Authentication → Google → Web SDK configuration, or connect the matching Firebase project config.',
+          'Google Sign-In succeeded, but Firebase Auth rejected the OAuth Client ID audience. Add your own Firebase project env vars (VITE_FIREBASE_*) on Vercel to enable sign-in on a custom domain.',
           'error'
         );
         return;
