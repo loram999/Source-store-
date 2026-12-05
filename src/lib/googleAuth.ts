@@ -59,14 +59,26 @@ let cachedGoogleAccessToken: string | null = null;
 let cachedGoogleProfile: OfficialGoogleUserProfile | null = null;
 let gisLoadPromise: Promise<void> | null = null;
 
+const VERCEL_GOOGLE_CLIENT_ID =
+  '711417720491-dfp2da1d8kv2dmsmhv6ospdhkj5d88js.apps.googleusercontent.com';
+
 export function getGoogleClientId(): string {
-  const envClientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) || '';
-  return (envClientId || firebaseConfig.oAuthClientId || '').trim();
+  const envClientId = ((import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) || '').trim();
+  if (envClientId) return envClientId;
+
+  if (typeof window !== 'undefined') {
+    const hostname = window.location.hostname.toLowerCase();
+    if (hostname === 'sscommon.vercel.app' || hostname.endsWith('.vercel.app')) {
+      return VERCEL_GOOGLE_CLIENT_ID;
+    }
+  }
+
+  return (firebaseConfig.oAuthClientId || '').trim();
 }
 
 export function isUsingCustomGoogleClientId(): boolean {
-  const envClientId = ((import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined) || '').trim();
-  return Boolean(envClientId && envClientId !== firebaseConfig.oAuthClientId);
+  const resolved = getGoogleClientId();
+  return Boolean(resolved && resolved !== firebaseConfig.oAuthClientId);
 }
 
 export function preloadGoogleIdentityServices(): Promise<void> {

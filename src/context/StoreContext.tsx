@@ -942,7 +942,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         (msg.includes('auth/invalid-credential') || msg.toLowerCase().includes('audience'))
       ) {
         showNotice(
-          'Your custom VITE_GOOGLE_CLIENT_ID must be safelisted in the Firebase Google Auth provider or use the project OAuth Client ID.',
+          'Google Sign-In succeeded, but Firebase Auth rejected the OAuth Client ID audience. Safelist this Client ID in Firebase Authentication → Google → Web SDK configuration, or connect the matching Firebase project config.',
           'error'
         );
         return;
