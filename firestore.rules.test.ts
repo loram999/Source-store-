@@ -1,0 +1,115 @@
+/**
+ * Adversarial Security Test Specification ("Dirty Dozen") for Source Store Firestore Rules.
+ * Matches security_spec.md invariants. Run with @firebase/rules-unit-testing against Firestore Emulator.
+ */
+
+export const DIRTY_DOZEN_PAYLOADS = [
+  {
+    name: '1. Privilege Escalation on Signup',
+    path: '/users/attacker_uid',
+    operation: 'create',
+    payload: {
+      uid: 'attacker_uid',
+      displayName: 'Attacker',
+      email: 'attacker@example.com',
+      photoURL: '',
+      coinBalanceSSC: 999999,
+      isSeller: true,
+      sellerStatus: 'active',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '2. Free Seller Unlock Without Payment Batch',
+    path: '/users/attacker_uid',
+    operation: 'update',
+    payload: { isSeller: true, sellerStatus: 'active', sellerOrderId: 'fake_order' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '3. Underpaid Seller Service Order',
+    path: '/sellerOrders/order_underpaid',
+    operation: 'create',
+    payload: { amountKs: 1, status: 'completed' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '4. Shadow Field Injection on Source',
+    path: '/sources/src_shadow',
+    operation: 'create',
+    payload: { title: 'Kit', featuredOverride: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '5. Unpurchased Source Payload Theft',
+    path: '/sourcePayloads/src_001',
+    operation: 'get',
+    payload: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '6. Non-Seller Source Upload',
+    path: '/sources/src_unauthorized',
+    operation: 'create',
+    payload: { sellerId: 'non_seller_uid', title: 'Unauthorized Kit' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '7. Unpaid Source Order / Self-Purchase Forgery',
+    path: '/orders/ord_unpaid',
+    operation: 'create',
+    payload: { sourceId: 'src_001', amountKs: 50000, sellerId: 'buyer_uid', paymentMethod: 'SSC Coin' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '8. Forged Entitlement Without Order',
+    path: '/entitlements/attacker_uid_src_001',
+    operation: 'create',
+    payload: { userId: 'attacker_uid', sourceId: 'src_001', orderId: 'nonexistent' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '9. Double-Spend SSC Withdrawal Without Atomic Debit',
+    path: '/coinWithdrawals/wd_doublespend',
+    operation: 'create',
+    payload: { userId: 'seller_uid', amountSSC: 999999, paymentMethod: 'WavePay', status: 'pending' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '10. Unsafe JavaScript / SVG URL Payload',
+    path: '/sources/src_xss',
+    operation: 'create',
+    payload: { livePreviewUrl: 'javascript:alert(1)', previewImageUrl: 'data:image/svg+xml;base64,PHN2Zz4=' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '11. PII User / Withdrawal Collection Scraping',
+    path: '/coinWithdrawals',
+    operation: 'list',
+    payload: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '12. Unverified Admin Email Spoof',
+    path: '/storeSettings/main',
+    operation: 'update',
+    auth: { uid: 'spoof', token: { email: 'kp7931374@gmail.com', email_verified: false } },
+    payload: { sellerServicePriceKs: 0 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '13. Non-WavePay Coin Top-Up Creation',
+    path: '/coinTopUps/topup_nonwave',
+    operation: 'create',
+    payload: { userId: 'buyer_uid', amountSSC: 10000, paymentMethod: 'KBZPay', status: 'pending' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '14. Delegated Admin Escalation on /admins',
+    path: '/admins/arbitrary_uid',
+    operation: 'create',
+    auth: { uid: 'delegated_admin_uid', token: { email: 'delegated@example.com', email_verified: true } },
+    payload: { uid: 'arbitrary_uid', email: 'arbitrary@example.com', addedBy: 'delegated_admin_uid' },
+    expected: 'PERMISSION_DENIED',
+  },
+] as const;

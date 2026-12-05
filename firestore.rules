@@ -1,0 +1,899 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'kp7931374@gmail.com';
+    }
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+    function isActiveSeller(uid) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/users/$(uid))
+        && get(/databases/$(database)/documents/users/$(uid)).data.isSeller == true
+        && get(/databases/$(database)/documents/users/$(uid)).data.sellerStatus == 'active';
+    }
+    function isValidHttpsUrl(url) {
+      return url is string && url.size() <= 1000 && (url == '' || url.matches('^https://[^\\s]+$'));
+    }
+    function isValidPreviewImageUrl(url) {
+      return url is string
+        && url.size() <= 350000
+        && (
+          url == ''
+          || url.matches('^https://[^\\s]+$')
+          || url.matches('^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$')
+        );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidStoreSettings(data) {
+      return data.keys().hasAll([
+        'sellerServicePriceKs', 'commissionPercent', 'currencyLabel',
+        'storeTagline', 'paymentInstructions', 'topUpNumber', 'topUpAccountName',
+        'autoApproveSellerService', 'updatedBy', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'sellerServicePriceKs', 'commissionPercent', 'currencyLabel',
+        'storeTagline', 'paymentInstructions', 'topUpNumber', 'topUpAccountName',
+        'autoApproveSellerService', 'updatedBy', 'updatedAt'
+      ])
+      && data.sellerServicePriceKs is number && data.sellerServicePriceKs >= 0 && data.sellerServicePriceKs <= 100000000
+      && data.commissionPercent is number && data.commissionPercent >= 0 && data.commissionPercent <= 90
+      && data.currencyLabel is string && data.currencyLabel.size() >= 1 && data.currencyLabel.size() <= 10
+      && data.storeTagline is string && data.storeTagline.size() >= 2 && data.storeTagline.size() <= 140
+      && data.paymentInstructions is string && data.paymentInstructions.size() >= 2 && data.paymentInstructions.size() <= 500
+      && data.topUpNumber is string && data.topUpNumber.size() >= 2 && data.topUpNumber.size() <= 40
+      && data.topUpAccountName is string && data.topUpAccountName.size() >= 2 && data.topUpAccountName.size() <= 80
+      && data.autoApproveSellerService is bool
+      && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+      && data.updatedAt == request.time;
+    }
+
+    function isValidAdminRecord(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'addedBy', 'createdAt'])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 128
+        && data.createdAt == request.time;
+    }
+
+    function isValidUserPrivate(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'photoURL', 'coinBalanceSSC', 'isSeller', 'sellerStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'coinBalanceSSC', 'isSeller', 'sellerStatus', 'sellerOrderId', 'lastOrderId', 'lastTopUpId', 'lastWithdrawalId', 'createdAt', 'updatedAt'])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && isValidHttpsUrl(data.photoURL) && data.photoURL.size() <= 500
+        && data.coinBalanceSSC is number && data.coinBalanceSSC >= 0 && data.coinBalanceSSC <= 1000000000
+        && data.isSeller is bool
+        && data.sellerStatus in ['none', 'pending', 'active', 'suspended']
+        && (!('sellerOrderId' in data) || (data.sellerOrderId is string && data.sellerOrderId.size() <= 128))
+        && (!('lastOrderId' in data) || (data.lastOrderId is string && data.lastOrderId.size() <= 128))
+        && (!('lastTopUpId' in data) || (data.lastTopUpId is string && data.lastTopUpId.size() <= 128))
+        && (!('lastWithdrawalId' in data) || (data.lastWithdrawalId is string && data.lastWithdrawalId.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSellerProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'studioName', 'bio', 'status', 'sellerOrderId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'studioName', 'bio', 'status', 'sellerOrderId', 'createdAt', 'updatedAt'])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.studioName is string && data.studioName.size() >= 1 && data.studioName.size() <= 100
+        && data.bio is string && data.bio.size() <= 400
+        && data.status in ['pending', 'active', 'suspended']
+        && isValidId(data.sellerOrderId)
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidCategory(cat) {
+      return cat in [
+        'Web Architecture',
+        'SaaS Boilerplate',
+        'E-Commerce & POS',
+        'Mobile Kit',
+        'Mobile Kit (iOS/Android)',
+        'Flutter & React Native',
+        'AI & Automation',
+        'Admin & Dashboard',
+        'API & Backend',
+        'API & Microservices',
+        'Design System',
+        'Design System & UI Kit',
+        'UI Kit',
+        'Landing & Portfolio',
+        'CMS & Blog Engine',
+        'Game & Interactive',
+        'Bot & Telegram Tools',
+        'Desktop & CLI Tools'
+      ];
+    }
+
+    function isValidTechStack(ts) {
+      return ts is list
+        && ts.size() <= 10
+        && (ts.size() < 1 || (ts[0] is string && ts[0].size() <= 40))
+        && (ts.size() < 2 || (ts[1] is string && ts[1].size() <= 40))
+        && (ts.size() < 3 || (ts[2] is string && ts[2].size() <= 40))
+        && (ts.size() < 4 || (ts[3] is string && ts[3].size() <= 40))
+        && (ts.size() < 5 || (ts[4] is string && ts[4].size() <= 40))
+        && (ts.size() < 6 || (ts[5] is string && ts[5].size() <= 40))
+        && (ts.size() < 7 || (ts[6] is string && ts[6].size() <= 40))
+        && (ts.size() < 8 || (ts[7] is string && ts[7].size() <= 40))
+        && (ts.size() < 9 || (ts[8] is string && ts[8].size() <= 40))
+        && (ts.size() < 10 || (ts[9] is string && ts[9].size() <= 40));
+    }
+
+    function isValidSourceProduct(data) {
+      return data.keys().hasAll([
+        'title', 'category', 'tagline', 'description', 'priceKs', 'discountPercent',
+        'version', 'techStack', 'licenseType', 'isNew', 'published', 'approvalStatus',
+        'verificationStatus', 'sellerId', 'sellerName', 'previewImageUrl', 'livePreviewUrl',
+        'previewNotes', 'sourceFileName', 'sourceFileSizeBytes', 'sourceFileType',
+        'sourceDeliveryMode', 'hasPayload', 'documentsCount', 'salesCount',
+        'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'title', 'category', 'tagline', 'description', 'priceKs', 'discountPercent',
+        'version', 'techStack', 'licenseType', 'isNew', 'published', 'approvalStatus',
+        'verificationStatus', 'sellerId', 'sellerName', 'previewImageUrl', 'livePreviewUrl',
+        'previewNotes', 'sourceFileName', 'sourceFileSizeBytes', 'sourceFileType',
+        'sourceDeliveryMode', 'hasPayload', 'documentsCount', 'salesCount',
+        'createdAt', 'updatedAt'
+      ])
+      && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+      && data.category is string && data.category.size() <= 60 && isValidCategory(data.category)
+      && data.tagline is string && data.tagline.size() <= 160
+      && data.description is string && data.description.size() <= 4000
+      && data.priceKs is number && data.priceKs >= 0 && data.priceKs <= 100000000
+      && data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 90
+      && data.version is string && data.version.size() >= 1 && data.version.size() <= 32
+      && isValidTechStack(data.techStack)
+      && data.licenseType in ['Standard Commercial', 'Extended Enterprise', 'MIT Open Core', 'Single Project']
+      && data.isNew is bool
+      && data.published is bool
+      && data.approvalStatus in ['approved', 'pending', 'rejected']
+      && data.verificationStatus in ['verified', 'unverified']
+      && isValidId(data.sellerId)
+      && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80
+      && isValidPreviewImageUrl(data.previewImageUrl)
+      && isValidHttpsUrl(data.livePreviewUrl) && data.livePreviewUrl.size() <= 500
+      && data.previewNotes is string && data.previewNotes.size() <= 1000
+      && data.sourceFileName is string && data.sourceFileName.size() >= 1 && data.sourceFileName.size() <= 200
+      && data.sourceFileSizeBytes is number && data.sourceFileSizeBytes >= 0 && data.sourceFileSizeBytes <= 1073741824
+      && data.sourceFileType is string && data.sourceFileType.size() <= 120
+      && data.sourceDeliveryMode in ['inline', 'url']
+      && data.hasPayload is bool
+      && data.documentsCount is number && data.documentsCount >= 0 && data.documentsCount <= 100
+      && data.salesCount is number && data.salesCount >= 0 && data.salesCount <= 1000000
+      && data.createdAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidSourcePayload(data, sourceId) {
+      return data.keys().hasAll([
+        'sourceId', 'sellerId', 'fileName', 'mimeType', 'fileSizeBytes',
+        'contentBase64', 'externalDownloadUrl', 'checksumSha256', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'sourceId', 'sellerId', 'fileName', 'mimeType', 'fileSizeBytes',
+        'contentBase64', 'externalDownloadUrl', 'checksumSha256', 'createdAt', 'updatedAt'
+      ])
+      && data.sourceId == sourceId
+      && isValidId(data.sourceId)
+      && isValidId(data.sellerId)
+      && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+      && data.mimeType is string && data.mimeType.size() <= 120
+      && data.fileSizeBytes is number && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 1073741824
+      && data.contentBase64 is string && data.contentBase64.size() <= 750000
+      && isValidHttpsUrl(data.externalDownloadUrl)
+      && data.checksumSha256 is string && data.checksumSha256.size() <= 128
+      && data.createdAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidSourceDocument(data, sourceId) {
+      return data.keys().hasAll([
+        'sourceId', 'sellerId', 'title', 'docType', 'summary', 'contentMarkdown',
+        'attachmentName', 'attachmentBase64', 'isPublicPreview', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'sourceId', 'sellerId', 'title', 'docType', 'summary', 'contentMarkdown',
+        'attachmentName', 'attachmentBase64', 'isPublicPreview', 'createdAt', 'updatedAt'
+      ])
+      && data.sourceId == sourceId
+      && isValidId(data.sourceId)
+      && isValidId(data.sellerId)
+      && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+      && data.docType in ['license', 'readme', 'changelog', 'architecture', 'terms', 'other']
+      && data.summary is string && data.summary.size() <= 400
+      && data.contentMarkdown is string && data.contentMarkdown.size() <= 50000
+      && data.attachmentName is string && data.attachmentName.size() <= 200
+      && data.attachmentBase64 is string && data.attachmentBase64.size() <= 400000
+      && data.isPublicPreview is bool
+      && data.createdAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidStoreDocument(data) {
+      return data.keys().hasAll([
+        'title', 'docType', 'version', 'summary', 'contentMarkdown',
+        'published', 'updatedBy', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'title', 'docType', 'version', 'summary', 'contentMarkdown',
+        'published', 'updatedBy', 'createdAt', 'updatedAt'
+      ])
+      && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+      && data.docType in ['seller-agreement', 'standard-license', 'enterprise-license', 'buyer-protection', 'submission-standard', 'payout-policy']
+      && data.version is string && data.version.size() >= 1 && data.version.size() <= 24
+      && data.summary is string && data.summary.size() <= 400
+      && data.contentMarkdown is string && data.contentMarkdown.size() <= 50000
+      && data.published is bool
+      && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+      && data.createdAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidSourceOrder(data) {
+      return data.keys().hasAll([
+        'buyerId', 'buyerName', 'buyerEmail', 'sourceId', 'sourceTitle',
+        'sellerId', 'amountKs', 'commissionKs', 'sellerNetKs', 'paymentMethod',
+        'paymentReference', 'licenseKey', 'status', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'buyerId', 'buyerName', 'buyerEmail', 'sourceId', 'sourceTitle',
+        'sellerId', 'amountKs', 'commissionKs', 'sellerNetKs', 'paymentMethod',
+        'paymentReference', 'licenseKey', 'status', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.buyerId)
+      && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 80
+      && data.buyerEmail is string && data.buyerEmail.size() >= 3 && data.buyerEmail.size() <= 160
+      && isValidId(data.sourceId)
+      && data.sourceTitle is string && data.sourceTitle.size() >= 2 && data.sourceTitle.size() <= 140
+      && isValidId(data.sellerId)
+      && data.amountKs is number && data.amountKs >= 0 && data.amountKs <= 100000000
+      && data.commissionKs is number && data.commissionKs >= 0 && data.commissionKs <= data.amountKs
+      && data.sellerNetKs is number && data.sellerNetKs >= 0 && (data.commissionKs + data.sellerNetKs) == data.amountKs
+      && data.paymentMethod in ['SSC Coin', 'KBZPay', 'WavePay', 'CB Pay', 'Bank Transfer', 'Store Credit']
+      && data.paymentReference is string && data.paymentReference.size() >= 2 && data.paymentReference.size() <= 80
+      && data.licenseKey is string && data.licenseKey.size() >= 8 && data.licenseKey.size() <= 64
+      && data.status in ['completed', 'pending', 'refunded']
+      && data.createdAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidEntitlement(data, entitlementId) {
+      return data.keys().hasAll(['userId', 'sourceId', 'orderId', 'licenseKey', 'grantedAt'])
+        && data.keys().hasOnly(['userId', 'sourceId', 'orderId', 'licenseKey', 'grantedAt'])
+        && entitlementId == (data.userId + '_' + data.sourceId)
+        && isValidId(data.userId)
+        && isValidId(data.sourceId)
+        && isValidId(data.orderId)
+        && data.licenseKey is string && data.licenseKey.size() >= 8 && data.licenseKey.size() <= 64
+        && data.grantedAt == request.time;
+    }
+
+    function isValidSellerServiceOrder(data) {
+      return data.keys().hasAll([
+        'userId', 'userName', 'userEmail', 'studioName', 'amountKs',
+        'paymentMethod', 'paymentReference', 'status', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'userId', 'userName', 'userEmail', 'studioName', 'amountKs',
+        'paymentMethod', 'paymentReference', 'status', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.userId)
+      && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
+      && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 160
+      && data.studioName is string && data.studioName.size() >= 1 && data.studioName.size() <= 100
+      && data.amountKs is number && data.amountKs >= 0 && data.amountKs <= 100000000
+      && data.paymentMethod in ['SSC Coin', 'KBZPay', 'WavePay', 'CB Pay', 'Bank Transfer']
+      && data.paymentReference is string && data.paymentReference.size() >= 2 && data.paymentReference.size() <= 80
+      && data.status in ['completed', 'pending', 'revoked']
+      && data.createdAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidCoinTopUp(data) {
+      return data.keys().hasAll([
+        'userId', 'userName', 'userEmail', 'amountSSC', 'paymentMethod',
+        'paymentReference', 'senderPhone', 'status', 'reviewedBy', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'userId', 'userName', 'userEmail', 'amountSSC', 'paymentMethod',
+        'paymentReference', 'senderPhone', 'status', 'reviewedBy', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.userId)
+      && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
+      && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 160
+      && data.amountSSC is number && data.amountSSC >= 1000 && data.amountSSC <= 100000000
+      && data.paymentMethod in ['KBZPay', 'WavePay']
+      && data.paymentReference is string && data.paymentReference.size() >= 2 && data.paymentReference.size() <= 80
+      && data.senderPhone is string && data.senderPhone.size() >= 4 && data.senderPhone.size() <= 40
+      && data.status in ['pending', 'approved', 'rejected']
+      && data.reviewedBy is string && data.reviewedBy.size() <= 128
+      && data.createdAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidCoinWithdrawal(data) {
+      return data.keys().hasAll([
+        'userId', 'userName', 'userEmail', 'studioName', 'amountSSC',
+        'paymentMethod', 'accountNumber', 'accountName', 'payoutReference',
+        'status', 'reviewedBy', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'userId', 'userName', 'userEmail', 'studioName', 'amountSSC',
+        'paymentMethod', 'accountNumber', 'accountName', 'payoutReference',
+        'status', 'reviewedBy', 'createdAt', 'updatedAt'
+      ])
+      && isValidId(data.userId)
+      && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
+      && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 160
+      && data.studioName is string && data.studioName.size() >= 1 && data.studioName.size() <= 100
+      && data.amountSSC is number && data.amountSSC >= 1000 && data.amountSSC <= 100000000
+      && data.paymentMethod in ['KBZPay', 'WavePay']
+      && data.accountNumber is string && data.accountNumber.size() >= 6 && data.accountNumber.size() <= 40
+      && data.accountName is string && data.accountName.size() >= 2 && data.accountName.size() <= 80
+      && data.payoutReference is string && data.payoutReference.size() <= 80
+      && data.status in ['pending', 'paid', 'rejected']
+      && data.reviewedBy is string && data.reviewedBy.size() <= 128
+      && data.createdAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    // --- Collection Rules ---
+
+    match /storeSettings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'main';
+      allow create: if isValidId(settingId) && settingId == 'main'
+        && isAdmin() && isValidStoreSettings(incoming());
+      allow update: if isValidId(settingId) && settingId == 'main'
+        && isAdmin() && isValidStoreSettings(incoming());
+      allow delete: if false;
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(uid) && isBootstrappedAdmin() && isValidAdminRecord(incoming(), uid);
+      allow delete: if isValidId(uid) && isBootstrappedAdmin();
+    }
+
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create: if isValidId(uid) && isVerifiedUser() && isOwner(uid)
+        && isValidUserPrivate(incoming(), uid)
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().isSeller == false
+            && incoming().sellerStatus == 'none'
+            && incoming().coinBalanceSSC == 0
+          )
+        );
+      allow update: if isValidId(uid) && isVerifiedUser()
+        && isValidUserPrivate(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && !('coinBalanceSSC' in existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['coinBalanceSSC', 'updatedAt'])
+            && incoming().coinBalanceSSC == 0
+          )
+          || (
+            isOwner(uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+            && incoming().isSeller == existing().isSeller
+            && incoming().sellerStatus == existing().sellerStatus
+            && incoming().coinBalanceSSC == existing().coinBalanceSSC
+          )
+          || (
+            // Owner purchasing Seller Service using SSC Coin
+            isOwner(uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isSeller', 'sellerStatus', 'sellerOrderId', 'coinBalanceSSC', 'updatedAt'])
+            && isValidId(incoming().sellerOrderId)
+            && !exists(/databases/$(database)/documents/sellerOrders/$(incoming().sellerOrderId))
+            && existsAfter(/databases/$(database)/documents/sellerOrders/$(incoming().sellerOrderId))
+            && getAfter(/databases/$(database)/documents/sellerOrders/$(incoming().sellerOrderId)).data.userId == request.auth.uid
+            && existing().coinBalanceSSC >= getAfter(/databases/$(database)/documents/sellerOrders/$(incoming().sellerOrderId)).data.amountKs
+            && (existing().coinBalanceSSC - incoming().coinBalanceSSC) == getAfter(/databases/$(database)/documents/sellerOrders/$(incoming().sellerOrderId)).data.amountKs
+            && (
+              (
+                get(/databases/$(database)/documents/storeSettings/main).data.autoApproveSellerService == true
+                && incoming().isSeller == true
+                && incoming().sellerStatus == 'active'
+                && getAfter(/databases/$(database)/documents/sellerOrders/$(incoming().sellerOrderId)).data.status == 'completed'
+              )
+              || (
+                get(/databases/$(database)/documents/storeSettings/main).data.autoApproveSellerService == false
+                && incoming().isSeller == existing().isSeller
+                && incoming().sellerStatus == 'pending'
+                && getAfter(/databases/$(database)/documents/sellerOrders/$(incoming().sellerOrderId)).data.status == 'pending'
+              )
+            )
+          )
+          || (
+            // Buyer debiting own SSC Coin balance when placing a source order
+            isOwner(uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['coinBalanceSSC', 'lastOrderId', 'updatedAt'])
+            && isValidId(incoming().lastOrderId)
+            && !exists(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
+            && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
+            && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.buyerId == request.auth.uid
+            && existing().coinBalanceSSC >= getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.amountKs
+            && (existing().coinBalanceSSC - incoming().coinBalanceSSC) == getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.amountKs
+          )
+          || (
+            // Buyer crediting Seller's SSC Coin balance (net after commission) atomically with an order
+            incoming().diff(existing()).affectedKeys().hasOnly(['coinBalanceSSC', 'lastOrderId', 'updatedAt'])
+            && isValidId(incoming().lastOrderId)
+            && uid != request.auth.uid
+            && !exists(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
+            && existsAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId))
+            && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.buyerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.sellerId == uid
+            && (incoming().coinBalanceSSC - existing().coinBalanceSSC) == getAfter(/databases/$(database)/documents/orders/$(incoming().lastOrderId)).data.sellerNetKs
+          )
+          || (
+            // Active seller deducting own SSC Coin balance atomically when requesting a cash-out withdrawal
+            isOwner(uid)
+            && existing().isSeller == true
+            && existing().sellerStatus == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['coinBalanceSSC', 'lastWithdrawalId', 'updatedAt'])
+            && isValidId(incoming().lastWithdrawalId)
+            && !exists(/databases/$(database)/documents/coinWithdrawals/$(incoming().lastWithdrawalId))
+            && existsAfter(/databases/$(database)/documents/coinWithdrawals/$(incoming().lastWithdrawalId))
+            && getAfter(/databases/$(database)/documents/coinWithdrawals/$(incoming().lastWithdrawalId)).data.userId == request.auth.uid
+            && existing().coinBalanceSSC >= getAfter(/databases/$(database)/documents/coinWithdrawals/$(incoming().lastWithdrawalId)).data.amountSSC
+            && (existing().coinBalanceSSC - incoming().coinBalanceSSC) == getAfter(/databases/$(database)/documents/coinWithdrawals/$(incoming().lastWithdrawalId)).data.amountSSC
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /sellers/{uid} {
+      allow get: if isValidId(uid) && (existing().status == 'active' || isOwner(uid) || isAdmin());
+      allow list: if existing().status == 'active' || (isSignedIn() && existing().uid == request.auth.uid) || isBootstrappedAdmin();
+      allow create: if isValidId(uid) && isVerifiedUser()
+        && isValidSellerProfile(incoming(), uid)
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && existsAfter(/databases/$(database)/documents/sellerOrders/$(incoming().sellerOrderId))
+            && getAfter(/databases/$(database)/documents/sellerOrders/$(incoming().sellerOrderId)).data.userId == request.auth.uid
+            && (
+              (
+                get(/databases/$(database)/documents/storeSettings/main).data.autoApproveSellerService == true
+                && incoming().status == 'active'
+              )
+              || (
+                get(/databases/$(database)/documents/storeSettings/main).data.autoApproveSellerService == false
+                && incoming().status == 'pending'
+              )
+            )
+          )
+        );
+      allow update: if isValidId(uid) && isVerifiedUser()
+        && isValidSellerProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            isOwner(uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'studioName', 'bio', 'updatedAt'])
+            && incoming().status == existing().status
+            && incoming().sellerOrderId == existing().sellerOrderId
+          )
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /sources/{sourceId} {
+      allow get: if isValidId(sourceId) && (
+        (existing().published == true && existing().approvalStatus == 'approved')
+        || (isSignedIn() && existing().sellerId == request.auth.uid)
+        || isAdmin()
+      );
+      allow list: if (existing().published == true && existing().approvalStatus == 'approved')
+        || (isSignedIn() && existing().sellerId == request.auth.uid)
+        || isBootstrappedAdmin();
+      allow create: if isValidId(sourceId) && isVerifiedUser()
+        && isValidSourceProduct(incoming())
+        && incoming().createdAt == request.time
+        && incoming().salesCount == 0
+        && (
+          isAdmin()
+          || (
+            // Sellers publish immediately without approval, starting as 'unverified'
+            incoming().sellerId == request.auth.uid
+            && isActiveSeller(request.auth.uid)
+            && incoming().approvalStatus == 'approved'
+            && incoming().verificationStatus == 'unverified'
+          )
+        );
+      allow update: if isValidId(sourceId) && isVerifiedUser()
+        && isValidSourceProduct(incoming())
+        && incoming().sellerId == existing().sellerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            // Unverified source: seller can edit priceKs, discountPercent, details, etc.
+            existing().sellerId == request.auth.uid
+            && isActiveSeller(request.auth.uid)
+            && existing().verificationStatus == 'unverified'
+            && incoming().verificationStatus == 'unverified'
+            && incoming().approvalStatus == existing().approvalStatus
+            && incoming().salesCount == existing().salesCount
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'category', 'tagline', 'description', 'priceKs', 'discountPercent',
+              'version', 'techStack', 'licenseType', 'isNew', 'published', 'previewImageUrl',
+              'livePreviewUrl', 'previewNotes', 'sourceFileName', 'sourceFileSizeBytes',
+              'sourceFileType', 'sourceDeliveryMode', 'hasPayload', 'documentsCount', 'updatedAt'
+            ])
+          )
+          || (
+            // Verified source: seller CANNOT change priceKs, CANNOT change verificationStatus, CAN set discountPercent
+            existing().sellerId == request.auth.uid
+            && isActiveSeller(request.auth.uid)
+            && existing().verificationStatus == 'verified'
+            && incoming().verificationStatus == 'verified'
+            && incoming().priceKs == existing().priceKs
+            && incoming().approvalStatus == existing().approvalStatus
+            && incoming().salesCount == existing().salesCount
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'category', 'tagline', 'description', 'discountPercent',
+              'version', 'techStack', 'licenseType', 'isNew', 'published', 'previewImageUrl',
+              'livePreviewUrl', 'previewNotes', 'sourceFileName', 'sourceFileSizeBytes',
+              'sourceFileType', 'sourceDeliveryMode', 'hasPayload', 'documentsCount', 'updatedAt'
+            ])
+          )
+          || (
+            // Buyer incrementing salesCount atomically with entitlement grant (cannot self-buy)
+            existing().sellerId != request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['salesCount', 'updatedAt'])
+            && incoming().salesCount == existing().salesCount + 1
+            && !exists(/databases/$(database)/documents/entitlements/$(request.auth.uid + '_' + sourceId))
+            && existsAfter(/databases/$(database)/documents/entitlements/$(request.auth.uid + '_' + sourceId))
+          )
+        );
+      // Verified sources cannot be deleted by sellers (only Admin can delete verified sources)
+      allow delete: if isValidId(sourceId) && isVerifiedUser() && (
+        isAdmin()
+        || (existing().sellerId == request.auth.uid && existing().verificationStatus == 'unverified')
+      );
+
+      match /documents/{docId} {
+        allow get: if isValidId(sourceId) && isValidId(docId) && (
+          existing().isPublicPreview == true
+          || (isSignedIn() && existing().sellerId == request.auth.uid)
+          || (isSignedIn() && exists(/databases/$(database)/documents/entitlements/$(request.auth.uid + '_' + sourceId)))
+          || isAdmin()
+        );
+        allow list: if isValidId(sourceId) && (
+          existing().isPublicPreview == true
+          || (isSignedIn() && existing().sellerId == request.auth.uid)
+          || (isSignedIn() && exists(/databases/$(database)/documents/entitlements/$(request.auth.uid + '_' + sourceId)))
+          || isBootstrappedAdmin()
+        );
+        allow create: if isValidId(sourceId) && isValidId(docId) && isVerifiedUser()
+          && isValidSourceDocument(incoming(), sourceId)
+          && incoming().createdAt == request.time
+          && (
+            isAdmin()
+            || (
+              incoming().sellerId == request.auth.uid
+              && isActiveSeller(request.auth.uid)
+              && getAfter(/databases/$(database)/documents/sources/$(sourceId)).data.sellerId == request.auth.uid
+            )
+          );
+        allow update: if isValidId(sourceId) && isValidId(docId) && isVerifiedUser()
+          && isValidSourceDocument(incoming(), sourceId)
+          && incoming().sourceId == existing().sourceId
+          && incoming().sellerId == existing().sellerId
+          && incoming().createdAt == existing().createdAt
+          && (
+            isAdmin()
+            || (
+              existing().sellerId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'docType', 'summary', 'contentMarkdown',
+                'attachmentName', 'attachmentBase64', 'isPublicPreview', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if isValidId(sourceId) && isValidId(docId) && isVerifiedUser()
+          && (isAdmin() || existing().sellerId == request.auth.uid);
+      }
+    }
+
+    match /sourcePayloads/{sourceId} {
+      allow get: if isValidId(sourceId) && isVerifiedUser() && (
+        isAdmin()
+        || existing().sellerId == request.auth.uid
+        || exists(/databases/$(database)/documents/entitlements/$(request.auth.uid + '_' + sourceId))
+      );
+      allow list: if false;
+      allow create: if isValidId(sourceId) && isVerifiedUser()
+        && isValidSourcePayload(incoming(), sourceId)
+        && incoming().createdAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().sellerId == request.auth.uid
+            && isActiveSeller(request.auth.uid)
+            && getAfter(/databases/$(database)/documents/sources/$(sourceId)).data.sellerId == request.auth.uid
+          )
+        );
+      allow update: if isValidId(sourceId) && isVerifiedUser()
+        && isValidSourcePayload(incoming(), sourceId)
+        && incoming().sourceId == existing().sourceId
+        && incoming().sellerId == existing().sellerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            existing().sellerId == request.auth.uid
+            && isActiveSeller(request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fileName', 'mimeType', 'fileSizeBytes', 'contentBase64',
+              'externalDownloadUrl', 'checksumSha256', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(sourceId) && isVerifiedUser() && (
+        isAdmin()
+        || (
+          existing().sellerId == request.auth.uid
+          && (!exists(/databases/$(database)/documents/sources/$(sourceId)) || get(/databases/$(database)/documents/sources/$(sourceId)).data.verificationStatus == 'unverified')
+        )
+      );
+    }
+
+    match /storeDocuments/{docId} {
+      allow get: if isValidId(docId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isBootstrappedAdmin();
+      allow create: if isValidId(docId) && isAdmin()
+        && isValidStoreDocument(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isAdmin()
+        && isValidStoreDocument(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'docType', 'version', 'summary', 'contentMarkdown', 'published', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isVerifiedUser() && (
+        existing().buyerId == request.auth.uid
+        || existing().sellerId == request.auth.uid
+        || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        existing().buyerId == request.auth.uid
+        || existing().sellerId == request.auth.uid
+        || isBootstrappedAdmin()
+      );
+      allow create: if isValidId(orderId) && isVerifiedUser()
+        && isValidSourceOrder(incoming())
+        && incoming().createdAt == request.time
+        && incoming().buyerId == request.auth.uid
+        && incoming().sellerId != request.auth.uid
+        && incoming().paymentMethod == 'SSC Coin'
+        && exists(/databases/$(database)/documents/sources/$(incoming().sourceId))
+        && get(/databases/$(database)/documents/sources/$(incoming().sourceId)).data.published == true
+        && get(/databases/$(database)/documents/sources/$(incoming().sourceId)).data.approvalStatus == 'approved'
+        && incoming().sellerId == get(/databases/$(database)/documents/sources/$(incoming().sourceId)).data.sellerId
+        && incoming().amountKs >= math.floor((get(/databases/$(database)/documents/sources/$(incoming().sourceId)).data.priceKs * (100 - get(/databases/$(database)/documents/sources/$(incoming().sourceId)).data.discountPercent)) / 100)
+        && incoming().amountKs <= math.ceil((get(/databases/$(database)/documents/sources/$(incoming().sourceId)).data.priceKs * (100 - get(/databases/$(database)/documents/sources/$(incoming().sourceId)).data.discountPercent)) / 100)
+        && incoming().commissionKs >= math.floor((incoming().amountKs * get(/databases/$(database)/documents/storeSettings/main).data.commissionPercent) / 100)
+        && incoming().commissionKs <= math.ceil((incoming().amountKs * get(/databases/$(database)/documents/storeSettings/main).data.commissionPercent) / 100)
+        && incoming().status == 'completed'
+        && existsAfter(/databases/$(database)/documents/entitlements/$(request.auth.uid + '_' + incoming().sourceId))
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coinBalanceSSC >= incoming().amountKs
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastOrderId == orderId
+        && (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coinBalanceSSC - getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.coinBalanceSSC) == incoming().amountKs
+        && (
+          incoming().sellerNetKs == 0
+          || !exists(/databases/$(database)/documents/users/$(incoming().sellerId))
+          || (
+            (getAfter(/databases/$(database)/documents/users/$(incoming().sellerId)).data.coinBalanceSSC - get(/databases/$(database)/documents/users/$(incoming().sellerId)).data.coinBalanceSSC) == incoming().sellerNetKs
+            && getAfter(/databases/$(database)/documents/users/$(incoming().sellerId)).data.lastOrderId == orderId
+          )
+        );
+      allow update: if isValidId(orderId) && isAdmin()
+        && isValidSourceOrder(incoming())
+        && incoming().buyerId == existing().buyerId
+        && incoming().sourceId == existing().sourceId
+        && incoming().sellerId == existing().sellerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /entitlements/{entitlementId} {
+      allow get: if isValidId(entitlementId) && isVerifiedUser() && (
+        existing().userId == request.auth.uid || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        existing().userId == request.auth.uid || isBootstrappedAdmin()
+      );
+      allow create: if isValidId(entitlementId) && isVerifiedUser()
+        && isValidEntitlement(incoming(), entitlementId)
+        && (
+          isAdmin()
+          || (
+            incoming().userId == request.auth.uid
+            && existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId))
+            && getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.buyerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.sourceId == incoming().sourceId
+            && getAfter(/databases/$(database)/documents/orders/$(incoming().orderId)).data.status == 'completed'
+          )
+        );
+      allow update: if false;
+      allow delete: if isValidId(entitlementId) && isAdmin();
+    }
+
+    match /sellerOrders/{orderId} {
+      allow get: if isValidId(orderId) && isVerifiedUser() && (
+        existing().userId == request.auth.uid || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        existing().userId == request.auth.uid || isBootstrappedAdmin()
+      );
+      allow create: if isValidId(orderId) && isVerifiedUser()
+        && isValidSellerServiceOrder(incoming())
+        && incoming().createdAt == request.time
+        && incoming().userId == request.auth.uid
+        && incoming().paymentMethod == 'SSC Coin'
+        && exists(/databases/$(database)/documents/storeSettings/main)
+        && incoming().amountKs == get(/databases/$(database)/documents/storeSettings/main).data.sellerServicePriceKs
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coinBalanceSSC >= incoming().amountKs
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.sellerOrderId == orderId
+        && (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coinBalanceSSC - getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.coinBalanceSSC) == incoming().amountKs
+        && (
+          (
+            get(/databases/$(database)/documents/storeSettings/main).data.autoApproveSellerService == true
+            && incoming().status == 'completed'
+          )
+          || (
+            get(/databases/$(database)/documents/storeSettings/main).data.autoApproveSellerService == false
+            && incoming().status == 'pending'
+          )
+        );
+      allow update: if isValidId(orderId) && isAdmin()
+        && isValidSellerServiceOrder(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /coinTopUps/{topUpId} {
+      allow get: if isValidId(topUpId) && isVerifiedUser() && (
+        existing().userId == request.auth.uid || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        existing().userId == request.auth.uid || isBootstrappedAdmin()
+      );
+      allow create: if isValidId(topUpId) && isVerifiedUser()
+        && isValidCoinTopUp(incoming())
+        && incoming().paymentMethod == 'WavePay'
+        && incoming().createdAt == request.time
+        && incoming().userId == request.auth.uid
+        && (
+          (incoming().status == 'pending' && incoming().reviewedBy == '')
+          || (isAdmin() && incoming().status == 'approved')
+        );
+      allow update: if isValidId(topUpId) && isAdmin()
+        && isValidCoinTopUp(incoming())
+        && incoming().userId == existing().userId
+        && incoming().amountSSC == existing().amountSSC
+        && incoming().createdAt == existing().createdAt
+        && existing().status == 'pending'
+        && incoming().status in ['approved', 'rejected']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'updatedAt'])
+        && (
+          incoming().status == 'rejected'
+          || (
+            exists(/databases/$(database)/documents/users/$(existing().userId))
+            && (getAfter(/databases/$(database)/documents/users/$(existing().userId)).data.coinBalanceSSC - get(/databases/$(database)/documents/users/$(existing().userId)).data.coinBalanceSSC) == existing().amountSSC
+            && getAfter(/databases/$(database)/documents/users/$(existing().userId)).data.lastTopUpId == topUpId
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /coinWithdrawals/{withdrawalId} {
+      allow get: if isValidId(withdrawalId) && isVerifiedUser() && (
+        existing().userId == request.auth.uid || isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        existing().userId == request.auth.uid || isBootstrappedAdmin()
+      );
+      allow create: if isValidId(withdrawalId) && isVerifiedUser()
+        && isActiveSeller(request.auth.uid)
+        && isValidCoinWithdrawal(incoming())
+        && incoming().paymentMethod == 'WavePay'
+        && incoming().createdAt == request.time
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().reviewedBy == ''
+        && incoming().payoutReference == ''
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coinBalanceSSC >= incoming().amountSSC
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastWithdrawalId == withdrawalId
+        && (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coinBalanceSSC - getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.coinBalanceSSC) == incoming().amountSSC;
+      allow update: if isValidId(withdrawalId) && isVerifiedUser()
+        && isValidCoinWithdrawal(incoming())
+        && incoming().userId == existing().userId
+        && incoming().amountSSC == existing().amountSSC
+        && incoming().paymentMethod == existing().paymentMethod
+        && incoming().accountNumber == existing().accountNumber
+        && incoming().accountName == existing().accountName
+        && incoming().createdAt == existing().createdAt
+        && existing().status == 'pending'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'payoutReference', 'reviewedBy', 'updatedAt'])
+        && (
+          (
+            isAdmin()
+            && incoming().status in ['paid', 'rejected']
+            && (
+              incoming().status == 'paid'
+              || (
+                exists(/databases/$(database)/documents/users/$(existing().userId))
+                && (getAfter(/databases/$(database)/documents/users/$(existing().userId)).data.coinBalanceSSC - get(/databases/$(database)/documents/users/$(existing().userId)).data.coinBalanceSSC) == existing().amountSSC
+                && getAfter(/databases/$(database)/documents/users/$(existing().userId)).data.lastWithdrawalId == withdrawalId
+              )
+            )
+          )
+          || (
+            isOwner(existing().userId)
+            && existing().paymentMethod == 'WavePay'
+            && incoming().status == 'paid'
+            && incoming().reviewedBy == 'paygate-wave-api'
+            && incoming().payoutReference.matches('^[a-zA-Z0-9._\\-]{4,80}$')
+          )
+        );
+      allow delete: if false;
+    }
+  }
+}

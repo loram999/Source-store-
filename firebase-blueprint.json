@@ -1,0 +1,319 @@
+{
+  "entities": {
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Global storefront configuration including Seller Service pricing in SSC, 1% commission, and SSC top-up details.",
+      "type": "object",
+      "properties": {
+        "sellerServicePriceKs": { "type": "number" },
+        "commissionPercent": { "type": "number" },
+        "currencyLabel": { "type": "string", "maxLength": 10 },
+        "storeTagline": { "type": "string", "maxLength": 140 },
+        "paymentInstructions": { "type": "string", "maxLength": 500 },
+        "topUpNumber": { "type": "string", "maxLength": 40 },
+        "topUpAccountName": { "type": "string", "maxLength": 80 },
+        "autoApproveSellerService": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "sellerServicePriceKs",
+        "commissionPercent",
+        "currencyLabel",
+        "storeTagline",
+        "paymentInstructions",
+        "topUpNumber",
+        "topUpAccountName",
+        "autoApproveSellerService",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Explicit administrator privilege document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "addedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "addedBy", "createdAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user account profile containing PII, SSC wallet balance, and seller status.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 160 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "coinBalanceSSC": { "type": "number" },
+        "isSeller": { "type": "boolean" },
+        "sellerStatus": { "type": "string", "enum": ["none", "pending", "active", "suspended"] },
+        "sellerOrderId": { "type": "string", "maxLength": 128 },
+        "lastOrderId": { "type": "string", "maxLength": 128 },
+        "lastTopUpId": { "type": "string", "maxLength": 128 },
+        "lastWithdrawalId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "coinBalanceSSC", "isSeller", "sellerStatus", "createdAt", "updatedAt"]
+    },
+    "SellerProfile": {
+      "title": "SellerProfile",
+      "description": "Public non-PII seller storefront profile.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "studioName": { "type": "string", "maxLength": 100 },
+        "bio": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["pending", "active", "suspended"] },
+        "sellerOrderId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "studioName", "bio", "status", "sellerOrderId", "createdAt", "updatedAt"]
+    },
+    "SourceProduct": {
+      "title": "SourceProduct",
+      "description": "Publicly browsable source package metadata, pricing in SSC, discount %, verification status, and optional preview.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": { "type": "string" },
+        "tagline": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "priceKs": { "type": "number" },
+        "discountPercent": { "type": "number" },
+        "version": { "type": "string", "maxLength": 32 },
+        "techStack": { "type": "array" },
+        "licenseType": { "type": "string", "enum": ["Standard Commercial", "Extended Enterprise", "MIT Open Core", "Single Project"] },
+        "isNew": { "type": "boolean" },
+        "published": { "type": "boolean" },
+        "approvalStatus": { "type": "string", "enum": ["approved", "pending", "rejected"] },
+        "verificationStatus": { "type": "string", "enum": ["verified", "unverified"] },
+        "sellerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerName": { "type": "string", "maxLength": 80 },
+        "previewImageUrl": { "type": "string", "maxLength": 350000 },
+        "livePreviewUrl": { "type": "string", "maxLength": 500 },
+        "previewNotes": { "type": "string", "maxLength": 1000 },
+        "sourceFileName": { "type": "string", "maxLength": 200 },
+        "sourceFileSizeBytes": { "type": "number" },
+        "sourceFileType": { "type": "string", "maxLength": 120 },
+        "sourceDeliveryMode": { "type": "string", "enum": ["inline", "url"] },
+        "hasPayload": { "type": "boolean" },
+        "documentsCount": { "type": "number" },
+        "salesCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "tagline", "description", "priceKs", "discountPercent", "version", "techStack", "licenseType", "isNew", "published", "approvalStatus", "verificationStatus", "sellerId", "sellerName", "previewImageUrl", "livePreviewUrl", "previewNotes", "sourceFileName", "sourceFileSizeBytes", "sourceFileType", "sourceDeliveryMode", "hasPayload", "documentsCount", "salesCount", "createdAt", "updatedAt"]
+    },
+    "SourcePayload": {
+      "title": "SourcePayload",
+      "description": "Protected downloadable source archive bytes or private download link.",
+      "type": "object",
+      "properties": {
+        "sourceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "fileSizeBytes": { "type": "number" },
+        "contentBase64": { "type": "string", "maxLength": 750000 },
+        "externalDownloadUrl": { "type": "string", "maxLength": 1000 },
+        "checksumSha256": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sourceId", "sellerId", "fileName", "mimeType", "fileSizeBytes", "contentBase64", "externalDownloadUrl", "checksumSha256", "createdAt", "updatedAt"]
+    },
+    "SourceDocument": {
+      "title": "SourceDocument",
+      "description": "Selling document attached to a source product.",
+      "type": "object",
+      "properties": {
+        "sourceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "docType": { "type": "string", "enum": ["license", "readme", "changelog", "architecture", "terms", "other"] },
+        "summary": { "type": "string", "maxLength": 400 },
+        "contentMarkdown": { "type": "string", "maxLength": 50000 },
+        "attachmentName": { "type": "string", "maxLength": 200 },
+        "attachmentBase64": { "type": "string", "maxLength": 400000 },
+        "isPublicPreview": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sourceId", "sellerId", "title", "docType", "summary", "contentMarkdown", "attachmentName", "attachmentBase64", "isPublicPreview", "createdAt", "updatedAt"]
+    },
+    "StoreDocument": {
+      "title": "StoreDocument",
+      "description": "Official Source Store legal, licensing, and seller policy documents.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "docType": { "type": "string", "enum": ["seller-agreement", "standard-license", "enterprise-license", "buyer-protection", "submission-standard", "payout-policy"] },
+        "version": { "type": "string", "maxLength": 24 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "contentMarkdown": { "type": "string", "maxLength": 50000 },
+        "published": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "docType", "version", "summary", "contentMarkdown", "published", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "SourceOrder": {
+      "title": "SourceOrder",
+      "description": "SSC Coin purchase record for a source package including 1% commission breakdown.",
+      "type": "object",
+      "properties": {
+        "buyerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerName": { "type": "string", "maxLength": 80 },
+        "buyerEmail": { "type": "string", "maxLength": 160 },
+        "sourceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sourceTitle": { "type": "string", "maxLength": 140 },
+        "sellerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amountKs": { "type": "number" },
+        "commissionKs": { "type": "number" },
+        "sellerNetKs": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["SSC Coin", "KBZPay", "WavePay", "CB Pay", "Bank Transfer", "Store Credit"] },
+        "paymentReference": { "type": "string", "maxLength": 80 },
+        "licenseKey": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["completed", "pending", "refunded"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["buyerId", "buyerName", "buyerEmail", "sourceId", "sourceTitle", "sellerId", "amountKs", "commissionKs", "sellerNetKs", "paymentMethod", "paymentReference", "licenseKey", "status", "createdAt", "updatedAt"]
+    },
+    "Entitlement": {
+      "title": "Entitlement",
+      "description": "Proof of source purchase granting download access to protected source payloads.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sourceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "licenseKey": { "type": "string", "maxLength": 64 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sourceId", "orderId", "licenseKey", "grantedAt"]
+    },
+    "SellerServiceOrder": {
+      "title": "SellerServiceOrder",
+      "description": "Purchase record using SSC Coins for unlocking Seller Service membership.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "maxLength": 80 },
+        "userEmail": { "type": "string", "maxLength": 160 },
+        "studioName": { "type": "string", "maxLength": 100 },
+        "amountKs": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["SSC Coin", "KBZPay", "WavePay", "CB Pay", "Bank Transfer"] },
+        "paymentReference": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["completed", "pending", "revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "userEmail", "studioName", "amountKs", "paymentMethod", "paymentReference", "status", "createdAt", "updatedAt"]
+    },
+    "CoinTopUp": {
+      "title": "CoinTopUp",
+      "description": "SSC Coin top-up requests via Wave Pay (1 SSC = 1 MMK).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "maxLength": 80 },
+        "userEmail": { "type": "string", "maxLength": 160 },
+        "amountSSC": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["KBZPay", "WavePay"] },
+        "paymentReference": { "type": "string", "maxLength": 80 },
+        "senderPhone": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "userEmail", "amountSSC", "paymentMethod", "paymentReference", "senderPhone", "status", "reviewedBy", "createdAt", "updatedAt"]
+    },
+    "CoinWithdrawal": {
+      "title": "CoinWithdrawal",
+      "description": "Seller SSC Coin cash-out requests to MMK via Wave Pay.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "maxLength": 80 },
+        "userEmail": { "type": "string", "maxLength": 160 },
+        "studioName": { "type": "string", "maxLength": 100 },
+        "amountSSC": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["KBZPay", "WavePay"] },
+        "accountNumber": { "type": "string", "maxLength": 40 },
+        "accountName": { "type": "string", "maxLength": 80 },
+        "payoutReference": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "paid", "rejected"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "userEmail", "studioName", "amountSSC", "paymentMethod", "accountNumber", "accountName", "payoutReference", "status", "reviewedBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/storeSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Storewide SSC pricing, 1% commission, and Wave Pay instructions."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Administrator registry."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private user account documents and SSC wallet balance."
+    },
+    "/sellers/{uid}": {
+      "schema": { "$ref": "#/entities/SellerProfile" },
+      "description": "Public seller profiles."
+    },
+    "/sources/{sourceId}": {
+      "schema": { "$ref": "#/entities/SourceProduct" },
+      "description": "Source Store product catalog."
+    },
+    "/sourcePayloads/{sourceId}": {
+      "schema": { "$ref": "#/entities/SourcePayload" },
+      "description": "Protected source archive payloads."
+    },
+    "/sources/{sourceId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/SourceDocument" },
+      "description": "Selling documents attached to each source."
+    },
+    "/storeDocuments/{docId}": {
+      "schema": { "$ref": "#/entities/StoreDocument" },
+      "description": "Official Source Store legal and technical selling documents."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/SourceOrder" },
+      "description": "Source purchase orders."
+    },
+    "/entitlements/{entitlementId}": {
+      "schema": { "$ref": "#/entities/Entitlement" },
+      "description": "Buyer download entitlements."
+    },
+    "/sellerOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/SellerServiceOrder" },
+      "description": "Seller Service purchase transactions."
+    },
+    "/coinTopUps/{topUpId}": {
+      "schema": { "$ref": "#/entities/CoinTopUp" },
+      "description": "SSC Coin top-up requests."
+    },
+    "/coinWithdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/CoinWithdrawal" },
+      "description": "Seller SSC Coin cash-out / MMK withdrawal requests."
+    }
+  }
+}

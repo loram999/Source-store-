@@ -1,0 +1,8 @@
+{
+  "name": "Source Store",
+  "description": "Curated software source code marketplace with verified commercial licensing, selling documents, Google Sign-In, Seller Service, and Admin console.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
