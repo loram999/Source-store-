@@ -12,6 +12,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   onSnapshot,
   query,
@@ -666,11 +667,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       try {
         const existing = await getDoc(userRef);
         if (!existing.exists()) {
+          const safeDisplayName =
+            (user.displayName || user.email?.split('@')[0] || 'Member').trim().slice(0, 80) ||
+            'Member';
+          const safeEmail = (user.email || '').trim().slice(0, 160);
+          const safePhotoUrl = sanitizeHttpsUrl(user.photoURL || '').slice(0, 500);
           await setDoc(userRef, {
             uid: user.uid,
-            displayName: user.displayName || user.email?.split('@')[0] || 'Member',
-            email: user.email || '',
-            photoURL: user.photoURL || '',
+            displayName: safeDisplayName,
+            email: safeEmail,
+            photoURL: safePhotoUrl,
             coinBalanceSSC: 0,
             isSeller: false,
             sellerStatus: 'none',
@@ -1175,7 +1181,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           cleanAmount,
           cleanAccount
         );
-        const trxRef = (payout.trx_id || `PG-${Date.now()}`).slice(0, 80);
+        const rawTrx = String(payout.trx_id || '').trim().replace(/[^a-zA-Z0-9._-]/g, '-');
+        const trxRef = (rawTrx.length >= 4 ? rawTrx : `PG-${Date.now()}`).slice(0, 80);
         await updateDoc(doc(db, 'coinWithdrawals', withdrawalId), {
           status: 'paid',
           payoutReference: trxRef,
@@ -1368,29 +1375,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           });
 
           batch.update(doc(db, 'sources', src.id), {
-            salesCount: (src.salesCount || 0) + 1,
+            salesCount: increment(1),
             updatedAt: serverTimestamp(),
           });
 
           runningBuyerBal -= effectivePrice;
           batch.update(doc(db, 'users', user.uid), {
-            coinBalanceSSC: runningBuyerBal,
+            coinBalanceSSC: increment(-effectivePrice),
             lastOrderId: orderId,
             updatedAt: serverTimestamp(),
           });
 
-          // Credit seller net SSC (after 1% commission) if seller user doc exists and is not buyer
+          // Atomically credit seller net SSC (after 1% commission) without reading private seller user doc
           if (sellerNetKs > 0 && src.sellerId && src.sellerId !== user.uid) {
-            const sellerUserRef = doc(db, 'users', src.sellerId);
-            const sellerSnap = await getDoc(sellerUserRef);
-            if (sellerSnap.exists()) {
-              const sellerBal = Number(sellerSnap.data().coinBalanceSSC) || 0;
-              batch.update(sellerUserRef, {
-                coinBalanceSSC: sellerBal + sellerNetKs,
-                lastOrderId: orderId,
-                updatedAt: serverTimestamp(),
-              });
-            }
+            batch.update(doc(db, 'users', src.sellerId), {
+              coinBalanceSSC: increment(sellerNetKs),
+              lastOrderId: orderId,
+              updatedAt: serverTimestamp(),
+            });
           }
 
           await batch.commit();
@@ -1516,15 +1518,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
       const safeDiscount = Math.min(90, Math.max(0, Math.round(Number(input.discountPercent) || 0)));
 
+      const safeFileName = input.sourceFileName.trim().slice(0, 200) || 'source-package.zip';
+
       if (isEditing) {
-        batch.update(doc(db, 'sources', sourceId), {
+        const updatePayload: Record<string, unknown> = {
           title: input.title.trim().slice(0, 120),
           category: input.category,
           tagline: input.tagline.trim().slice(0, 160),
           description: input.description.trim().slice(0, 4000),
-          priceKs: isLockedVerified
-            ? existingSource!.priceKs
-            : Math.max(0, Number(input.priceKs) || 0),
           discountPercent: safeDiscount,
           version: input.version.trim().slice(0, 32) || '1.0.0',
           techStack: input.techStack.slice(0, 10),
@@ -1534,14 +1535,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           previewImageUrl: safePreviewImageUrl,
           livePreviewUrl: safeLivePreviewUrl,
           previewNotes: input.previewNotes.trim().slice(0, 1000),
-          sourceFileName: input.sourceFileName.trim().slice(0, 200),
+          sourceFileName: safeFileName,
           sourceFileSizeBytes: Math.max(0, Number(input.sourceFileSizeBytes) || 0),
           sourceFileType: input.sourceFileType.slice(0, 120),
           sourceDeliveryMode: input.sourceDeliveryMode,
           hasPayload: Boolean(input.contentBase64 || safeExternalDownloadUrl || existingSource?.hasPayload),
           documentsCount: input.documents.length,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (!isLockedVerified) {
+          updatePayload.priceKs = Math.max(0, Number(input.priceKs) || 0);
+        }
+        batch.update(doc(db, 'sources', sourceId), updatePayload);
       } else {
         batch.set(doc(db, 'sources', sourceId), {
           title: input.title.trim().slice(0, 120),
@@ -1562,7 +1567,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           previewImageUrl: safePreviewImageUrl,
           livePreviewUrl: safeLivePreviewUrl,
           previewNotes: input.previewNotes.trim().slice(0, 1000),
-          sourceFileName: input.sourceFileName.trim().slice(0, 200),
+          sourceFileName: safeFileName,
           sourceFileSizeBytes: Math.max(0, Number(input.sourceFileSizeBytes) || 0),
           sourceFileType: input.sourceFileType.slice(0, 120),
           sourceDeliveryMode: input.sourceDeliveryMode,
@@ -1580,7 +1585,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           const existingPayload = await getDoc(payloadRef);
           if (existingPayload.exists()) {
             batch.update(payloadRef, {
-              fileName: input.sourceFileName.trim().slice(0, 200),
+              fileName: safeFileName,
               mimeType: input.sourceFileType.slice(0, 120),
               fileSizeBytes: Math.max(0, Number(input.sourceFileSizeBytes) || 0),
               contentBase64: input.contentBase64.slice(0, 750000),
@@ -1592,7 +1597,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             batch.set(payloadRef, {
               sourceId,
               sellerId: user.uid,
-              fileName: input.sourceFileName.trim().slice(0, 200),
+              fileName: safeFileName,
               mimeType: input.sourceFileType.slice(0, 120),
               fileSizeBytes: Math.max(0, Number(input.sourceFileSizeBytes) || 0),
               contentBase64: input.contentBase64.slice(0, 750000),
@@ -1606,7 +1611,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           batch.set(payloadRef, {
             sourceId,
             sellerId: user.uid,
-            fileName: input.sourceFileName.trim().slice(0, 200),
+            fileName: safeFileName,
             mimeType: input.sourceFileType.slice(0, 120),
             fileSizeBytes: Math.max(0, Number(input.sourceFileSizeBytes) || 0),
             contentBase64: input.contentBase64.slice(0, 750000),
@@ -1618,11 +1623,34 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      const existingDocIds = new Set<string>();
+      if (isEditing) {
+        try {
+          const existingDocsSnap = await getDocs(
+            query(collection(db, 'sources', sourceId, 'documents'), limit(100))
+          );
+          existingDocsSnap.docs.forEach((d) => existingDocIds.add(d.id));
+        } catch {
+          // If unable to pre-read, fall back to input id check
+        }
+      }
+
       for (const docItem of input.documents) {
         const docId = docItem.id || createDocId('sdoc');
-        batch.set(
-          doc(db, 'sources', sourceId, 'documents', docId),
-          {
+        const docRef = doc(db, 'sources', sourceId, 'documents', docId);
+        if (isEditing && existingDocIds.has(docId)) {
+          batch.update(docRef, {
+            title: docItem.title.trim().slice(0, 140),
+            docType: docItem.docType,
+            summary: docItem.summary.trim().slice(0, 400),
+            contentMarkdown: docItem.contentMarkdown.slice(0, 50000),
+            attachmentName: docItem.attachmentName.slice(0, 200),
+            attachmentBase64: docItem.attachmentBase64.slice(0, 400000),
+            isPublicPreview: docItem.isPublicPreview,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          batch.set(docRef, {
             sourceId,
             sellerId: user.uid,
             title: docItem.title.trim().slice(0, 140),
@@ -1634,9 +1662,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             isPublicPreview: docItem.isPublicPreview,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
+          });
+        }
       }
 
       try {
@@ -1904,13 +1931,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Primary Administrator access required to delegate admin roles.');
       }
       const cleanUid = uid.trim();
-      const cleanEmail = email.trim();
+      const cleanEmail = email.trim().slice(0, 160);
       if (!cleanUid || !cleanEmail) throw new Error('Both UID and Email are required.');
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(cleanUid)) {
+        throw new Error('Admin UID must contain only letters, numbers, hyphens, or underscores.');
+      }
       try {
         await setDoc(doc(db, 'admins', cleanUid), {
           uid: cleanUid,
           email: cleanEmail,
-          addedBy: user.email || user.uid,
+          addedBy: (user.email || user.uid).slice(0, 128),
           createdAt: serverTimestamp(),
         });
         showNotice(`Admin access granted to ${cleanEmail}.`);

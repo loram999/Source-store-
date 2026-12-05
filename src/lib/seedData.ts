@@ -113,6 +113,18 @@ export const CURATED_STORE_DOCUMENTS: Omit<StoreDocument, 'createdAt' | 'updated
 ];
 
 export async function seedInitialStoreData(adminUid: string, adminEmail: string): Promise<void> {
+  const existingChecks = await Promise.all(
+    CURATED_STORE_DOCUMENTS.map(async (storeDoc) => {
+      try {
+        const snap = await getDoc(doc(db, 'storeDocuments', storeDoc.id));
+        return { id: storeDoc.id, exists: snap.exists() };
+      } catch {
+        return { id: storeDoc.id, exists: false };
+      }
+    })
+  );
+  const existingMap = new Map(existingChecks.map((item) => [item.id, item.exists]));
+
   const batch = writeBatch(db);
 
   batch.set(
@@ -126,9 +138,20 @@ export async function seedInitialStoreData(adminUid: string, adminEmail: string)
   );
 
   for (const storeDoc of CURATED_STORE_DOCUMENTS) {
-    batch.set(
-      doc(db, 'storeDocuments', storeDoc.id),
-      {
+    const docRef = doc(db, 'storeDocuments', storeDoc.id);
+    if (existingMap.get(storeDoc.id)) {
+      batch.update(docRef, {
+        title: storeDoc.title,
+        docType: storeDoc.docType,
+        version: storeDoc.version,
+        summary: storeDoc.summary,
+        contentMarkdown: storeDoc.contentMarkdown,
+        published: storeDoc.published,
+        updatedBy: adminEmail || adminUid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(docRef, {
         title: storeDoc.title,
         docType: storeDoc.docType,
         version: storeDoc.version,
@@ -138,9 +161,8 @@ export async function seedInitialStoreData(adminUid: string, adminEmail: string)
         updatedBy: adminEmail || adminUid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+      });
+    }
   }
 
   try {
