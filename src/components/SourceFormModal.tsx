@@ -1,15 +1,22 @@
 import React, { useState } from 'react';
-import { FileText, Lock, Plus, Trash2, Upload, X } from 'lucide-react';
+import { FileText, ImagePlus, Lock, Plus, Star, Trash2, Upload, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useStore, type NewSourceInput } from '../context/StoreContext';
 import {
+  compressImageFileToDataUrl,
   computeEffectivePriceSSC,
   fileToBase64,
-  fileToDataUrl,
   formatBytes,
   formatSSC,
   textToBase64,
 } from '../lib/format';
+import {
+  buildSourceGalleryList,
+  MAX_SOURCE_GALLERY_IMAGES,
+  partitionSourceDocuments,
+  serializeGalleryImagesToDocs,
+  type GalleryImageEntry,
+} from '../lib/gallery';
 import {
   getReadableErrorMessage,
   sanitizeHttpsUrl,
@@ -74,8 +81,14 @@ export function SourceFormModal({ initialSource, onClose, onSaved }: SourceFormM
   const [isNew, setIsNew] = useState(initialSource?.isNew ?? true);
   const [published, setPublished] = useState(initialSource?.published ?? true);
 
-  // Optional Preview fields
-  const [previewImageUrl, setPreviewImageUrl] = useState(initialSource?.previewImageUrl || '');
+  // Optional Preview Showcase Images & Links
+  const [galleryImages, setGalleryImages] = useState<GalleryImageEntry[]>(() =>
+    initialSource?.previewImageUrl
+      ? [{ url: initialSource.previewImageUrl, name: 'Cover Image' }]
+      : []
+  );
+  const [imageUrlInput, setImageUrlInput] = useState('');
+  const [uploadingImages, setUploadingImages] = useState(false);
   const [livePreviewUrl, setLivePreviewUrl] = useState(initialSource?.livePreviewUrl || '');
   const [previewNotes, setPreviewNotes] = useState(initialSource?.previewNotes || '');
 
@@ -125,9 +138,14 @@ export function SourceFormModal({ initialSource, onClose, onSaved }: SourceFormM
     if (initialSource && !loadedExistingDocs) {
       setLoadedExistingDocs(true);
       void fetchSourceDocuments(initialSource.id, initialSource.sellerId).then((docs) => {
-        if (docs.length > 0) {
+        const { galleryDocs, sellingDocs } = partitionSourceDocuments(docs);
+        const mergedGallery = buildSourceGalleryList(initialSource.previewImageUrl || '', galleryDocs);
+        if (mergedGallery.length > 0) {
+          setGalleryImages(mergedGallery);
+        }
+        if (sellingDocs.length > 0) {
           setDocuments(
-            docs.map((d) => ({
+            sellingDocs.map((d) => ({
               id: d.id,
               title: d.title,
               docType: d.docType,
@@ -165,20 +183,77 @@ export function SourceFormModal({ initialSource, onClose, onSaved }: SourceFormM
     }
   };
 
-  const handlePreviewImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleGalleryImageFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
     setError('');
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 220 * 1024) {
-      setError('Preview image must be under 220 KB, or paste an image URL instead.');
+    const remainingSlots = MAX_SOURCE_GALLERY_IMAGES - galleryImages.length;
+    if (remainingSlots <= 0) {
+      setError(`Maximum ${MAX_SOURCE_GALLERY_IMAGES} showcase images allowed per source.`);
+      return;
+    }
+
+    const picked = Array.from(fileList).slice(0, remainingSlots);
+    setUploadingImages(true);
+    try {
+      const nextEntries: GalleryImageEntry[] = [];
+      for (const file of picked) {
+        const compressedUrl = await compressImageFileToDataUrl(file, {
+          maxDimension: 1280,
+          maxDataUrlLength: 200_000,
+        });
+        nextEntries.push({
+          url: compressedUrl,
+          name: file.name,
+        });
+      }
+      setGalleryImages((prev) =>
+        [...prev, ...nextEntries].slice(0, MAX_SOURCE_GALLERY_IMAGES)
+      );
+      if (fileList.length > remainingSlots) {
+        setError(
+          `Added ${picked.length} image(s). Maximum ${MAX_SOURCE_GALLERY_IMAGES} images allowed per source.`
+        );
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to process selected image(s).');
+    } finally {
+      setUploadingImages(false);
+    }
+  };
+
+  const handleAddImageUrl = () => {
+    setError('');
+    const raw = imageUrlInput.trim();
+    if (!raw) return;
+    if (galleryImages.length >= MAX_SOURCE_GALLERY_IMAGES) {
+      setError(`Maximum ${MAX_SOURCE_GALLERY_IMAGES} showcase images allowed per source.`);
       return;
     }
     try {
-      const dataUrl = await fileToDataUrl(file);
-      setPreviewImageUrl(dataUrl);
+      const safe = sanitizePreviewImageUrl(raw);
+      if (!safe) return;
+      if (galleryImages.some((g) => g.url === safe)) {
+        setImageUrlInput('');
+        return;
+      }
+      setGalleryImages((prev) => [...prev, { url: safe, name: 'External Image' }]);
+      setImageUrlInput('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to read preview image.');
+      setError(getReadableErrorMessage(err, 'Invalid image URL.'));
     }
+  };
+
+  const setAsCoverImage = (idx: number) => {
+    if (idx <= 0 || idx >= galleryImages.length) return;
+    setGalleryImages((prev) => {
+      const next = [...prev];
+      const [chosen] = next.splice(idx, 1);
+      return [chosen, ...next];
+    });
+  };
+
+  const removeGalleryImage = (idx: number) => {
+    setGalleryImages((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const handleDocAttachment = async (idx: number, e: React.ChangeEvent<HTMLInputElement>) => {
@@ -272,13 +347,21 @@ export function SourceFormModal({ initialSource, onClose, onSaved }: SourceFormM
     let safeLiveUrl = '';
     let safeExternalUrl = '';
     try {
-      safePreviewImage = sanitizePreviewImageUrl(previewImageUrl);
+      safePreviewImage = galleryImages[0]?.url
+        ? sanitizePreviewImageUrl(galleryImages[0].url)
+        : '';
       safeLiveUrl = sanitizeHttpsUrl(livePreviewUrl);
       safeExternalUrl = deliveryMode === 'url' ? sanitizeHttpsUrl(externalDownloadUrl) : '';
     } catch (urlErr) {
       setError(getReadableErrorMessage(urlErr, 'Invalid URL. Only https:// URLs are allowed.'));
       return;
     }
+
+    const extraGalleryDocs = serializeGalleryImagesToDocs(galleryImages.slice(1));
+    const combinedDocuments: NewSourceInput['documents'] = [
+      ...extraGalleryDocs,
+      ...documents,
+    ];
 
     const effectivePrice = computeEffectivePriceSSC(parsedPrice, parsedDiscount);
     const confirmed = await requestConfirm({
@@ -292,6 +375,7 @@ export function SourceFormModal({ initialSource, onClose, onSaved }: SourceFormM
         { label: 'Base Price', value: formatSSC(parsedPrice) },
         { label: 'Discount / Net', value: `${parsedDiscount}% · ${formatSSC(effectivePrice)}` },
         { label: 'Visibility', value: published ? 'Public in Catalog' : 'Saved as Draft' },
+        { label: 'Images', value: `${galleryImages.length} showcase image(s)` },
         { label: 'Documents', value: `${documents.length} document(s)` },
       ],
       confirmLabel: isEditing ? 'Save Changes' : 'Publish Source Package',
@@ -326,7 +410,7 @@ export function SourceFormModal({ initialSource, onClose, onSaved }: SourceFormM
         sourceDeliveryMode: deliveryMode,
         contentBase64: finalBase64,
         externalDownloadUrl: safeExternalUrl,
-        documents,
+        documents: combinedDocuments,
       });
       onSaved?.(id);
       onClose();
@@ -628,40 +712,131 @@ export function SourceFormModal({ initialSource, onClose, onSaved }: SourceFormM
             )}
           </section>
 
-          {/* Optional Preview */}
+          {/* Showcase Images & Preview */}
           <section className="space-y-4">
-            <div className="flex items-center justify-between border-b border-[#e5e5e5] pb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e5e5e5] pb-2">
               <h3 className="text-[13px] font-bold uppercase tracking-[0.08em] text-[#3a3a3a]">
-                03. Preview Showcase (Optional)
+                03. Preview Showcase &amp; Images ({galleryImages.length}/{MAX_SOURCE_GALLERY_IMAGES})
               </h3>
               <span className="text-[12px] text-[#636262]">
-                Leave blank to render an architectural typography specimen
+                Upload up to {MAX_SOURCE_GALLERY_IMAGES} images (auto-compressed). First image is the Cover.
               </span>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              <div>
-                <label className="block text-[12px] text-[#636262] mb-1.5">
-                  Preview Image URL (Optional)
-                </label>
-                <div className="flex gap-2">
+
+            <div className="space-y-4 bg-[#f5f5f5] border border-[#e5e5e5] p-5">
+              <div className="flex flex-col sm:flex-row gap-3">
+                <label className="flex-1 flex items-center justify-between gap-3 border border-dashed border-[#9f9f9f] bg-[#ffffff] px-4 py-3 cursor-pointer hover:border-[#333333]">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <ImagePlus className="w-4 h-4 text-[#3a3a3a] shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-bold text-[#3a3a3a] truncate">
+                        {uploadingImages
+                          ? 'Compressing & preparing images...'
+                          : galleryImages.length >= MAX_SOURCE_GALLERY_IMAGES
+                            ? `Maximum ${MAX_SOURCE_GALLERY_IMAGES} images attached`
+                            : 'Upload Showcase Images (PNG, JPG, WEBP)'}
+                      </p>
+                      <p className="text-[11px] text-[#636262]">
+                        Select multiple screenshots at once — large phone photos resize automatically
+                      </p>
+                    </div>
+                  </div>
+                  <span className="ss-btn-outline text-[12px] shrink-0">
+                    {uploadingImages ? 'Processing...' : 'Choose Images'}
+                  </span>
                   <input
-                    type="text"
-                    value={previewImageUrl}
-                    onChange={(e) => setPreviewImageUrl(e.target.value)}
-                    placeholder="Optional image URL or upload"
-                    className="ss-input"
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    disabled={uploadingImages || galleryImages.length >= MAX_SOURCE_GALLERY_IMAGES}
+                    onChange={(e) => {
+                      void handleGalleryImageFiles(e.target.files);
+                      e.target.value = '';
+                    }}
+                    className="hidden"
                   />
-                  <label className="ss-btn-outline shrink-0 cursor-pointer">
-                    Upload
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => void handlePreviewImageUpload(e)}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
+                </label>
               </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="url"
+                  value={imageUrlInput}
+                  onChange={(e) => setImageUrlInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddImageUrl();
+                    }
+                  }}
+                  placeholder="Or paste https:// image URL and click Add..."
+                  className="ss-input bg-[#ffffff]"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddImageUrl}
+                  disabled={!imageUrlInput.trim() || galleryImages.length >= MAX_SOURCE_GALLERY_IMAGES}
+                  className="ss-btn-outline shrink-0 disabled:opacity-50"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add URL
+                </button>
+              </div>
+
+              {galleryImages.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1">
+                  {galleryImages.map((img, idx) => {
+                    const isCover = idx === 0;
+                    return (
+                      <div
+                        key={`${img.docId || 'img'}-${idx}`}
+                        className={`bg-[#ffffff] border p-2 space-y-2 ${
+                          isCover ? 'border-[#333333]' : 'border-[#dddddd]'
+                        }`}
+                      >
+                        <div className="aspect-[4/3] bg-[#f5f5f5] overflow-hidden relative border border-[#e5e5e5]">
+                          <img
+                            src={img.url}
+                            alt={img.name || `Showcase ${idx + 1}`}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                          {isCover && (
+                            <span className="absolute top-1.5 left-1.5 bg-[#333333] text-[#ffffff] text-[10px] uppercase tracking-[0.06em] px-2 py-0.5 font-bold">
+                              Cover
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          {isCover ? (
+                            <span className="text-[#3a3a3a] font-bold inline-flex items-center gap-1">
+                              <Star className="w-3 h-3 fill-current" /> Main Cover
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setAsCoverImage(idx)}
+                              className="text-[#3a3a3a] underline cursor-pointer hover:text-[#000000]"
+                            >
+                              Set as Cover
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => removeGalleryImage(idx)}
+                            className="text-[#636262] hover:text-[#3a3a3a] cursor-pointer p-0.5"
+                            aria-label={`Remove image ${idx + 1}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               <div>
                 <label className="block text-[12px] text-[#636262] mb-1.5">
                   Live Demo URL (Optional)
@@ -674,18 +849,18 @@ export function SourceFormModal({ initialSource, onClose, onSaved }: SourceFormM
                   className="ss-input"
                 />
               </div>
-            </div>
-            <div>
-              <label className="block text-[12px] text-[#636262] mb-1.5">
-                Preview Notes (Optional)
-              </label>
-              <input
-                type="text"
-                value={previewNotes}
-                onChange={(e) => setPreviewNotes(e.target.value)}
-                placeholder="Optional walkthrough notes, demo credentials, or viewport specs"
-                className="ss-input"
-              />
+              <div>
+                <label className="block text-[12px] text-[#636262] mb-1.5">
+                  Preview Notes (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={previewNotes}
+                  onChange={(e) => setPreviewNotes(e.target.value)}
+                  placeholder="Walkthrough notes, demo credentials, or viewport specs"
+                  className="ss-input"
+                />
+              </div>
             </div>
           </section>
 

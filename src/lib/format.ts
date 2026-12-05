@@ -69,6 +69,82 @@ export async function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
+export async function compressImageFileToDataUrl(
+  file: File,
+  options: { maxDimension?: number; maxDataUrlLength?: number } = {}
+): Promise<string> {
+  const maxDimension = options.maxDimension ?? 1280;
+  const maxDataUrlLength = options.maxDataUrlLength ?? 210_000;
+
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please choose a valid image file (PNG, JPG, WEBP, GIF).');
+  }
+
+  // Keep small raster files directly when already compact and web-safe
+  if (
+    /^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type) &&
+    file.size <= 120 * 1024
+  ) {
+    const direct = await fileToDataUrl(file);
+    if (direct.length <= maxDataUrlLength) {
+      return direct;
+    }
+  }
+
+  const rawDataUrl = await fileToDataUrl(file);
+  if (
+    file.type === 'image/gif' &&
+    rawDataUrl.length <= maxDataUrlLength
+  ) {
+    return rawDataUrl;
+  }
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Unable to decode selected image file.'));
+    el.src = rawDataUrl;
+  });
+
+  const srcWidth = Math.max(1, img.naturalWidth || img.width || 800);
+  const srcHeight = Math.max(1, img.naturalHeight || img.height || 600);
+
+  const renderAt = (limitDim: number, quality: number): string => {
+    const scale = Math.min(1, limitDim / Math.max(srcWidth, srcHeight));
+    const targetW = Math.max(1, Math.round(srcWidth * scale));
+    const targetH = Math.max(1, Math.round(srcHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Image processing canvas is unavailable.');
+    }
+    ctx.fillStyle = '#f5f5f5';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+    return canvas.toDataURL('image/jpeg', quality);
+  };
+
+  const dimensionSteps = [maxDimension, Math.min(maxDimension, 960), 720, 540];
+  const qualitySteps = [0.86, 0.74, 0.62, 0.5];
+
+  for (const dim of dimensionSteps) {
+    for (const q of qualitySteps) {
+      const candidate = renderAt(dim, q);
+      if (candidate.length <= maxDataUrlLength) {
+        return candidate;
+      }
+    }
+  }
+
+  const fallback = renderAt(480, 0.44);
+  if (fallback.length <= 340_000) {
+    return fallback;
+  }
+  throw new Error('Selected image is too detailed to compress cleanly. Try a smaller image.');
+}
+
 export function textToBase64(text: string): string {
   const bytes = new TextEncoder().encode(text);
   let binary = '';

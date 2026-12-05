@@ -81,8 +81,9 @@ export function AdminView() {
   const [priceEdits, setPriceEdits] = useState<Record<string, string>>({});
 
   // Manual SSC Credit state
-  const [creditUid, setCreditUid] = useState('');
+  const [creditTarget, setCreditTarget] = useState('');
   const [creditAmount, setCreditAmount] = useState('35000');
+  const [adjustingCredit, setAdjustingCredit] = useState(false);
 
   // Store Document editor state
   const [docFormOpen, setDocFormOpen] = useState(false);
@@ -727,22 +728,35 @@ export function AdminView() {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const uid = creditUid.trim();
+                  const target = creditTarget.trim();
                   const delta = Math.round(Number(creditAmount) || 0);
+                  if (!target || delta === 0) {
+                    showNotice('Enter a valid email address (or UID) and non-zero SSC amount.', 'error');
+                    return;
+                  }
                   void requestConfirm({
-                    title: 'Confirm Manual SSC Adjustment',
-                    message: 'Apply this manual SSC Coin balance adjustment to the specified user?',
+                    title: 'Confirm SSC Coin Adjustment',
+                    message: 'Apply this SSC Coin balance update to the specified user account?',
                     details: [
-                      { label: 'Firebase User UID', value: uid },
+                      { label: 'User Email / UID', value: target },
                       { label: 'Adjustment', value: `${delta >= 0 ? '+' : ''}${formatSSC(delta)}` },
                     ],
                     tone: delta < 0 ? 'danger' : 'default',
-                    confirmLabel: 'Apply Adjustment',
-                  }).then((ok) => {
+                    confirmLabel: delta >= 0 ? 'Send SSC Coins' : 'Apply Deduction',
+                  }).then(async (ok) => {
                     if (!ok) return;
-                    void adjustUserCoinBalance(uid, delta).then(() => {
-                      setCreditUid('');
-                    });
+                    setAdjustingCredit(true);
+                    try {
+                      await adjustUserCoinBalance(target, delta);
+                      setCreditTarget('');
+                    } catch (err) {
+                      showNotice(
+                        getReadableErrorMessage(err, 'Unable to update user SSC balance.'),
+                        'error'
+                      );
+                    } finally {
+                      setAdjustingCredit(false);
+                    }
                   });
                 }}
                 className="lg:col-span-4 bg-[#f5f5f5] border border-[#dddddd] p-6 space-y-4 h-fit"
@@ -752,18 +766,23 @@ export function AdminView() {
                     Direct Wallet Control
                   </p>
                   <h3 className="font-display-serif text-[24px] text-[#333232]">
-                    Manual SSC Adjustment
+                    Send SSC by Email
                   </h3>
+                  <p className="text-[12px] text-[#636262] mt-1">
+                    Enter the user&apos;s Google email address (or Firebase UID). User must have signed in at least once.
+                  </p>
                 </div>
                 <div>
-                  <label className="block text-[12px] text-[#636262] mb-1">Firebase User UID *</label>
+                  <label className="block text-[12px] text-[#636262] mb-1">
+                    User Email or UID *
+                  </label>
                   <input
                     type="text"
                     required
-                    value={creditUid}
-                    onChange={(e) => setCreditUid(e.target.value)}
-                    placeholder="Paste user UID"
-                    className="ss-input font-mono text-[12px]"
+                    value={creditTarget}
+                    onChange={(e) => setCreditTarget(e.target.value)}
+                    placeholder="user@gmail.com or Firebase UID"
+                    className="ss-input text-[13px]"
                   />
                 </div>
                 <div>
@@ -778,9 +797,21 @@ export function AdminView() {
                     onChange={(e) => setCreditAmount(e.target.value)}
                     className="ss-input tabular-nums"
                   />
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {[1000, 5000, 35000, 100000].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setCreditAmount(String(preset))}
+                        className="px-2 py-1 text-[11px] border border-[#cccccc] bg-[#ffffff] text-[#3a3a3a] hover:border-[#333333] cursor-pointer tabular-nums"
+                      >
+                        +{preset.toLocaleString('en-US')}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <button type="submit" className="ss-btn-outline w-full">
-                  Apply SSC Balance Change
+                <button type="submit" disabled={adjustingCredit} className="ss-btn-outline w-full">
+                  {adjustingCredit ? 'Sending SSC...' : 'Send / Update SSC Balance'}
                 </button>
               </form>
             </div>

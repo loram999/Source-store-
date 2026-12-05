@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Code2 } from 'lucide-react';
 import { isSafePreviewImageUrl } from '../lib/security';
 import type { SourceProduct } from '../types';
@@ -16,6 +16,11 @@ export function SourceVisualFrame({
   aspectClass = 'aspect-[4/3]',
 }: SourceVisualFrameProps) {
   const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [source.previewImageUrl]);
+
   const showImage = isSafePreviewImageUrl(source.previewImageUrl) && !imgFailed;
 
   if (showImage) {

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Download, ExternalLink, FileText, Lock, ShieldCheck, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, Lock, ShieldCheck, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useStore } from '../context/StoreContext';
 import {
@@ -9,6 +9,7 @@ import {
   formatBytes,
   formatSSC,
 } from '../lib/format';
+import { buildSourceGalleryList, partitionSourceDocuments } from '../lib/gallery';
 import { getReadableErrorMessage, isSafeHttpsUrl } from '../lib/security';
 import { SourceVisualFrame } from './SourceVisualFrame';
 import type { SourceDocument, SourceProduct } from '../types';
@@ -40,6 +41,7 @@ export function SourceDetailModal({
 
   const [docs, setDocs] = useState<SourceDocument[]>([]);
   const [selectedDocIdx, setSelectedDocIdx] = useState(0);
+  const [selectedImageIdx, setSelectedImageIdx] = useState(0);
   const [loadingDocs, setLoadingDocs] = useState(true);
   const [downloading, setDownloading] = useState(false);
 
@@ -52,6 +54,7 @@ export function SourceDetailModal({
   useEffect(() => {
     let active = true;
     setLoadingDocs(true);
+    setSelectedImageIdx(0);
     void fetchSourceDocuments(source.id, source.sellerId)
       .then((res) => {
         if (active) {
@@ -66,6 +69,20 @@ export function SourceDetailModal({
       active = false;
     };
   }, [source.id, source.sellerId, fetchSourceDocuments]);
+
+  const { galleryDocs, sellingDocs } = useMemo(
+    () => partitionSourceDocuments(docs),
+    [docs]
+  );
+
+  const galleryImages = useMemo(
+    () => buildSourceGalleryList(source.previewImageUrl, galleryDocs),
+    [source.previewImageUrl, galleryDocs]
+  );
+
+  const safeImageIdx =
+    galleryImages.length > 0 ? Math.min(selectedImageIdx, galleryImages.length - 1) : 0;
+  const activeGalleryUrl = galleryImages[safeImageIdx]?.url ?? source.previewImageUrl;
 
   const handleDownload = async () => {
     if (!user) {
@@ -82,7 +99,7 @@ export function SourceDetailModal({
     }
   };
 
-  const activeDoc = docs[selectedDocIdx];
+  const activeDoc = sellingDocs[selectedDocIdx];
 
   return (
     <motion.div
@@ -128,7 +145,68 @@ export function SourceDetailModal({
 
         <div className="grid grid-cols-1 lg:grid-cols-12 border-b border-[#e5e5e5]">
           <div className="lg:col-span-6 bg-[#f5f5f5] p-8 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-[#e5e5e5]">
-            <SourceVisualFrame source={source} aspectClass="aspect-[4/3]" />
+            <div className="space-y-3">
+              <div className="relative">
+                <SourceVisualFrame
+                  source={{ ...source, previewImageUrl: activeGalleryUrl }}
+                  aspectClass="aspect-[4/3]"
+                />
+                {galleryImages.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedImageIdx((prev) =>
+                          prev <= 0 ? galleryImages.length - 1 : prev - 1
+                        )
+                      }
+                      className="absolute left-2 top-1/2 -translate-y-1/2 bg-[#ffffff]/90 border border-[#cccccc] p-1.5 text-[#3a3a3a] hover:bg-[#ffffff] cursor-pointer"
+                      aria-label="Previous showcase image"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedImageIdx((prev) => (prev + 1) % galleryImages.length)
+                      }
+                      className="absolute right-2 top-1/2 -translate-y-1/2 bg-[#ffffff]/90 border border-[#cccccc] p-1.5 text-[#3a3a3a] hover:bg-[#ffffff] cursor-pointer"
+                      aria-label="Next showcase image"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                    <span className="absolute bottom-2 right-2 bg-[#333333]/85 text-[#ffffff] text-[11px] tabular-nums px-2 py-0.5">
+                      {safeImageIdx + 1} / {galleryImages.length}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              {galleryImages.length > 1 && (
+                <div className="grid grid-cols-6 gap-2">
+                  {galleryImages.map((img, idx) => (
+                    <button
+                      key={`${img.docId || 'thumb'}-${idx}`}
+                      type="button"
+                      onClick={() => setSelectedImageIdx(idx)}
+                      className={`aspect-[4/3] overflow-hidden border cursor-pointer transition-opacity ${
+                        idx === safeImageIdx
+                          ? 'border-[#333333] ring-1 ring-[#333333] opacity-100'
+                          : 'border-[#cccccc] opacity-70 hover:opacity-100'
+                      }`}
+                      aria-label={`View image ${idx + 1}`}
+                    >
+                      <img
+                        src={img.url}
+                        alt={img.name || `Preview ${idx + 1}`}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div className="mt-6 space-y-3">
               {source.livePreviewUrl && isSafeHttpsUrl(source.livePreviewUrl) && (
@@ -148,7 +226,7 @@ export function SourceDetailModal({
                 </p>
               ) : (
                 <p className="text-[12px] text-[#9f9f9f]">
-                  {source.previewImageUrl ? t.detail.previewProvided : t.detail.noPreview}
+                  {galleryImages.length > 0 ? t.detail.previewProvided : t.detail.noPreview}
                 </p>
               )}
             </div>
@@ -285,12 +363,12 @@ export function SourceDetailModal({
 
           {loadingDocs ? (
             <p className="text-[13px] text-[#636262]">{t.detail.loadingDocs}</p>
-          ) : docs.length === 0 ? (
+          ) : sellingDocs.length === 0 ? (
             <p className="text-[13px] text-[#636262]">{t.detail.noDocsNote}</p>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <div className="lg:col-span-4 space-y-2">
-                {docs.map((docItem, idx) => (
+                {sellingDocs.map((docItem, idx) => (
                   <button
                     key={docItem.id}
                     type="button"

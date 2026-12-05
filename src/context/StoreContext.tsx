@@ -56,6 +56,7 @@ import {
   sanitizeHttpsUrl,
   sanitizePreviewImageUrl,
 } from '../lib/security';
+import { isGalleryImageDocument } from '../lib/gallery';
 import {
   readCookieConsent,
   saveCookieConsent,
@@ -1280,21 +1281,85 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const adjustUserCoinBalance = useCallback(
-    async (uid: string, amountSSC: number) => {
+    async (identifier: string, amountSSC: number) => {
       if (!isAdmin) throw new Error('Admin access required.');
-      const userRef = doc(db, 'users', uid);
-      const snap = await getDoc(userRef);
-      if (!snap.exists()) throw new Error('User profile not found.');
-      const cur = Number(snap.data().coinBalanceSSC) || 0;
-      const next = Math.max(0, cur + Math.round(amountSSC));
+      const cleanIdentifier = identifier.trim();
+      if (!cleanIdentifier) {
+        throw new Error('Please enter a Google email address or Firebase User UID.');
+      }
+
+      const delta = Math.round(Number(amountSSC) || 0);
+      if (delta === 0) {
+        throw new Error('Please enter a non-zero SSC amount.');
+      }
+
+      let targetDocRef = null as ReturnType<typeof doc> | null;
+      let targetData: Record<string, unknown> | null = null;
+      let targetId = cleanIdentifier;
+
+      if (cleanIdentifier.includes('@')) {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanIdentifier)) {
+          throw new Error('Please enter a valid email address.');
+        }
+        const lowerEmail = cleanIdentifier.toLowerCase();
+        try {
+          let snap = await getDocs(
+            query(collection(db, 'users'), where('email', '==', cleanIdentifier), limit(1))
+          );
+          if (snap.empty && lowerEmail !== cleanIdentifier) {
+            snap = await getDocs(
+              query(collection(db, 'users'), where('email', '==', lowerEmail), limit(1))
+            );
+          }
+          let matched: (typeof snap.docs)[number] | undefined = snap.docs[0];
+          if (!matched) {
+            const scanSnap = await getDocs(query(collection(db, 'users'), limit(200)));
+            matched = scanSnap.docs.find(
+              (d) => String(d.data().email || '').trim().toLowerCase() === lowerEmail
+            );
+          }
+          if (!matched) {
+            throw new Error(
+              `No account found for "${cleanIdentifier}". The user must sign in once with Google first.`
+            );
+          }
+          targetDocRef = matched.ref;
+          targetData = matched.data() as Record<string, unknown>;
+          targetId = matched.id;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (msg.toLowerCase().includes('permission') || msg.toLowerCase().includes('insufficient')) {
+            throw new Error(
+              'Only the Primary Admin can look up users by email. Delegated admins should enter Firebase User UID.'
+            );
+          }
+          throw err;
+        }
+      } else {
+        if (!/^[a-zA-Z0-9_-]{1,128}$/.test(cleanIdentifier)) {
+          throw new Error('Invalid Firebase User UID format.');
+        }
+        const userRef = doc(db, 'users', cleanIdentifier);
+        const snap = await getDoc(userRef);
+        if (!snap.exists()) throw new Error('User profile not found.');
+        targetDocRef = userRef;
+        targetData = snap.data() as Record<string, unknown>;
+        targetId = snap.id;
+      }
+
+      const cur = Number(targetData?.coinBalanceSSC) || 0;
+      const next = Math.max(0, cur + delta);
       try {
-        await updateDoc(userRef, {
+        await updateDoc(targetDocRef, {
           coinBalanceSSC: next,
           updatedAt: serverTimestamp(),
         });
-        showNotice(`Updated SSC balance to ${next.toLocaleString('en-US')} SSC.`);
+        const label = String(targetData?.email || targetId);
+        showNotice(
+          `${delta > 0 ? 'Credited' : 'Updated'} ${Math.abs(delta).toLocaleString('en-US')} SSC for ${label}. New balance: ${next.toLocaleString('en-US')} SSC.`
+        );
       } catch (error) {
-        handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+        handleFirestoreError(error, OperationType.UPDATE, `users/${targetId}`);
       }
     },
     [isAdmin, showNotice]
@@ -1519,6 +1584,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const safeDiscount = Math.min(90, Math.max(0, Math.round(Number(input.discountPercent) || 0)));
 
       const safeFileName = input.sourceFileName.trim().slice(0, 200) || 'source-package.zip';
+      const sellingDocumentsCount = input.documents.filter((d) => !isGalleryImageDocument(d)).length;
 
       if (isEditing) {
         const updatePayload: Record<string, unknown> = {
@@ -1540,7 +1606,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           sourceFileType: input.sourceFileType.slice(0, 120),
           sourceDeliveryMode: input.sourceDeliveryMode,
           hasPayload: Boolean(input.contentBase64 || safeExternalDownloadUrl || existingSource?.hasPayload),
-          documentsCount: input.documents.length,
+          documentsCount: sellingDocumentsCount,
           updatedAt: serverTimestamp(),
         };
         if (!isLockedVerified) {
@@ -1572,7 +1638,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           sourceFileType: input.sourceFileType.slice(0, 120),
           sourceDeliveryMode: input.sourceDeliveryMode,
           hasPayload: Boolean(input.contentBase64 || safeExternalDownloadUrl),
-          documentsCount: input.documents.length,
+          documentsCount: sellingDocumentsCount,
           salesCount: 0,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -1635,8 +1701,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      const submittedDocIds = new Set<string>();
       for (const docItem of input.documents) {
         const docId = docItem.id || createDocId('sdoc');
+        submittedDocIds.add(docId);
         const docRef = doc(db, 'sources', sourceId, 'documents', docId);
         if (isEditing && existingDocIds.has(docId)) {
           batch.update(docRef, {
@@ -1663,6 +1731,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
+        }
+      }
+
+      if (isEditing && existingDocIds.size > 0) {
+        for (const oldDocId of existingDocIds) {
+          if (!submittedDocIds.has(oldDocId)) {
+            batch.delete(doc(db, 'sources', sourceId, 'documents', oldDocId));
+          }
         }
       }
 
